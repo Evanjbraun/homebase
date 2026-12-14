@@ -1,9 +1,12 @@
-# Agent collector
+# Agent collector (Claude connectors)
 
 Most people already have their work tools connected to Claude: Slack, Gmail, Google
 Calendar, Microsoft 365, Jira, and so on, as claude.ai connectors or local MCP servers
 that IT has already approved. The agent collector uses them, so you don't have to create
-a Slack app or an Azure app registration.
+a Slack app or an Azure app registration. **It's the default way in:** the Connectors
+page lists your Claude connectors, each with an on/off switch. The built-in API
+connectors (GitHub, Slack app, Gmail app, Microsoft 365, RSS) are optional, under
+**Advanced**.
 
 **Code where it can be sure, Haiku where it can't.** Homebase can't know ahead of time
 how every MCP server's tools work, so that part is Haiku's job: it reads the tool
@@ -12,7 +15,8 @@ that can be done reliably in plain code is: which tools are allowed, the time wi
 dropping anything outside it, dedupe, health, storage, and judging item kinds whose
 meaning is certain (a meeting is never a task).
 
-One `claude -p` run on Haiku at medium effort, every 15 minutes during your working hours:
+One `claude -p` run on Haiku at medium effort, every 30 minutes during your working hours
+(and right away when you turn a connector on):
 
 1. reads what's **new since the last run** from each source, using only read tools;
 2. returns each item in the shape Homebase stores (the same `items` table every connector fills);
@@ -25,62 +29,109 @@ Announcements.
 
 ## Set it up
 
-1. **Connect the tools in Claude.** claude.ai connectors (Settings → Connectors) are
-   available to the `claude` CLI when you're logged in with that account. Local servers
-   work too: `claude mcp add ...`, or list them in Homebase's own `mcp.json`.
-2. **See what's connected:**
+**Turn connectors on.** Open **Connectors** (or **Setup**, which opens by itself the first
+time), click **Find my Claude connectors**, and switch on the ones to read. Each switch
+creates a source with settings suggested from the connector's name (Slack → DMs,
+mentions, announcements; a calendar → the next 24 hours of meetings; mail → email;
+Jira/Linear → tickets); **Edit** changes them, **Test now** reads that one connector
+right away and says what it found or why it failed. That's it: no restart, no file to
+edit. **`homebase setup`** in a terminal walks the same steps.
 
-   ```sh
-   homebase tools
-   ```
+**Where it's kept.** What you choose in Setup or on the Connectors page is saved in
+Homebase's SQLite database (`homebase.db`): the connectors Claude reached and their
+tools (`mcp_servers`), the sources you turned on (`collector_sources`), and whether each
+is on. It lasts past setup and restarts, and a change made in another process (say
+`homebase setup` while Homebase runs) is picked up within seconds. `config.toml` stays
+yours: Homebase never rewrites it. Sources you write there by hand
+(`[[collector.sources]]`) are read too, shown as **config.toml**, and edited only there;
+if a name is used in both places, the config.toml one wins. Edits to `config.toml` and
+`mcp.json` also apply within seconds. A `config.toml` that doesn't parse is shown on
+Home and the Connectors page, and the running config stays.
 
-   This makes one small Haiku call (low effort) with no tools allowed and prints every MCP
-   tool the CLI loads, grouped by server, marking the ones Homebase refuses because the name
-   looks like a write (send, post, create, delete, ...).
-3. **Add the collector to `config.toml`** in your data folder:
+**What Setup also does.**
 
-   ```toml
-   [collector]
-   enabled = true
-   # every_minutes = 15          # minimum 5
-   # model = "claude-haiku-5-5"  # the default; any model your CLI accepts
-   # effort = "medium"           # the default: low | medium | high | xhigh | max
-   # max_items_per_source = 40
-   # max_usd_per_run = 1.0       # passed to the CLI as --max-budget-usd
+1. **Python and accounts.** Shows the Python Homebase runs on, and which account AI
+   content goes to: your `claude` login (claude.ai plan and organization, or an API key
+   or cloud provider) and your `codex` login. claude.ai connectors only load when
+   `claude` is logged in with a claude.ai account.
+2. **GitHub** (`homebase setup` only; in the browser, the GitHub card under Advanced).
+   Lists every account on every host `gh` is logged in to and fills in the host (GitHub
+   Enterprise Server or `*.ghe.com`).
+3. **MCP servers kept in your Claude settings** are imported if you pick them (see
+   "Isolation hides your own MCP servers" below).
+4. **Keep it running:** offers the login service (see the README), so reading doesn't
+   stop when the terminal that started Homebase closes.
+5. **Agent brief:** writes `agents.md` (see the README).
 
-   [[collector.sources]]
-   name = "slack"
-   servers = ["claude_ai_Slack"]     # every read tool on this server; Haiku picks which to call
-   kinds = ["dm", "mention", "announcement"]
-   look_for = "DMs and group DMs to me, @mentions of me, and posts in #announcements"
+By hand in `config.toml`, a source looks like this:
 
-   [[collector.sources]]
-   name = "gmail"
-   servers = ["claude_ai_Gmail"]
-   kinds = ["email"]
-   look_for = "Inbox email to me. Skip newsletters and receipts."
+```toml
+[collector]
+# enabled = true              # the default; the switch on the Connectors page overrides it
+# every_minutes = 30          # minimum 5
+# model = "claude-haiku-5-5"  # the default; any model your CLI accepts
+# effort = "medium"           # the default: low | medium | high | xhigh | max
+# max_items_per_source = 40
+# max_usd_per_run = 1.0       # passed to the CLI as --max-budget-usd
 
-   [[collector.sources]]
-   name = "calendar"
-   servers = ["claude_ai_Google_Calendar"]
-   kinds = ["meeting"]
-   window = "upcoming"
-   look_for = "My meetings, with the join link if there is one"
-   ```
+[[collector.sources]]
+name = "manager"
+servers = ["claude_ai_Slack", "claude_ai_Gmail"]   # several connectors in one source
+kinds = ["dm", "email"]
+look_for = "Anything from my manager, in Slack or mail"
+```
 
-   Use the server names `homebase tools` printed; the ones above are examples. To pin a
-   source to exact tools instead, list them: `tools = ["mcp__server__tool", ...]` (you can
-   use both).
+To pin a source to exact tools, list them: `tools = ["mcp__server__tool", ...]` (you can
+use both). Naming a tool vouches that it only reads, so it's allowed even when its name
+isn't a recognized read; a name with a write word is still refused.
 
-   **How the allowlist is built (plain code):** every tool the CLI loads from a listed
-   server, minus any whose name looks like a write. Homebase remembers the loaded tool
-   names in `collector_tools.json` in the data folder and refreshes it after every run, so a
-   tool the server adds later is allowed from the next run. The very first run with a
-   server-level source makes one small extra call with no tools allowed, just to learn the
-   names.
-4. **Restart Homebase.** Each source appears on the Connectors page as `<name> (agent)`
-   with its own health and last-collected time. **Collect now** runs it immediately; the
-   **Collect** job is also on the Jobs page.
+## Isolation hides your own MCP servers
+
+The collector runs `claude` isolated from your own Claude settings
+(`--setting-sources project` in an empty folder), so an allow rule you made for your
+own sessions can't widen what the collector may call. The cost: MCP servers you added
+to **Claude Code** (user or local scope, in `~/.claude.json` or
+`$CLAUDE_CONFIG_DIR/.claude.json`) or **Claude Desktop** (`claude_desktop_config.json`)
+aren't visible to it. claude.ai connectors and servers in Homebase's own `mcp.json` are.
+
+Homebase never hides this silently: the scan, `homebase tools`, Setup, and the
+Connectors page all list those servers. Setup imports the ones you pick into Homebase's
+own `mcp.json`, and **secrets are never copied**: each value that looks secret (an env
+var or header named like a token/key/password, a known token format, a `--token`
+argument, an `api_key=` URL parameter) becomes a `${VAR}` reference, with the value in
+the OS keyring (entry `mcp:<VAR>` under the `homebase` service) or, if you choose, in an
+environment variable you set.
+
+### The scan: `homebase tools`
+
+```sh
+homebase tools            # waits up to 30 s for servers; --wait 60 to wait longer
+```
+
+One small Haiku call (low effort) with **no tools allowed**. The CLI reports its MCP
+servers as it starts, and a server still connecting shows as `pending` with none of its
+tools. So every collector run (the scan included) sets `MCP_CONNECTION_NONBLOCKING=false` plus the startup waits
+(`MCP_CONNECT_TIMEOUT_MS`, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS`, `MCP_TIMEOUT`; 30 s) in the
+provider's environment, so the CLI waits for servers before it starts (versions that
+don't know a variable ignore it). The scan also asks the model to list the `mcp__` tools
+it actually has, so a server that connected late still counts; only names on servers the
+CLI reported are kept.
+
+It prints the account content goes to, every server with its status and what to do
+(`pending`: scan again or wait longer; `needs-auth`: reconnect it in claude.ai, or `/mcp`
+in Claude Code; `missing-env`: a `${VAR}` that isn't set), the servers hidden by
+isolation, and each tool as **read**, **refused** (a write word), or **unknown** (used
+only if you name it). It **fails loudly**: when anything isn't usable it ends with a
+`FAILED:` block on stderr naming every pending, needs-sign-in, failed, or hidden server
+and what to do. Exit code: **0** every server connected, **1** no MCP tools loaded (or
+the scan failed), **2** some tools loaded but a server isn't ready.
+
+**How the allowlist is built (plain code):** every tool the CLI loaded from a listed
+server **whose name says it only reads** (`get`, `list`, `search`, `read`, `fetch`, `find`,
+`query`, `view`, `history`, ...) and has no write word. Homebase remembers the tool names
+in SQLite (`mcp_servers`) and refreshes them after every run. A server that was still
+connecting during a run keeps the tools remembered for it, so a slow server never empties
+a source. Changing `mcp.json` marks the list stale, so the next run looks again.
 
 ## What each run reads
 
@@ -100,16 +151,21 @@ Announcements.
 
 This is the only place Homebase lets a model call tools, so it's locked down:
 
-- **Read tools only.** A tool whose name contains a write verb (`send`, `post`,
-  `create`, `update`, `delete`, `reply`, `draft`, `archive`, `move`, `mark`, `add`,
-  `react`, ...) is never allowed. Named in `tools`, it's an error on the Connectors page;
-  found on a server, it's left out of the allowlist.
+- **Read tools only, by allowlist.** A tool Homebase picks up from a server must have a
+  read word in its name and no write word; anything unfamiliar is left out. A write word (`send`, `post`, `create`, `update`, `delete`, `reply`, `draft`,
+  `schedule`, `archive`, `move`, `mark`, `add`, `react`, `run`, `authenticate`, ...) is
+  refused everywhere, even in `tools`: there it's an error on the Connectors page.
 - **Certain kinds use rules, not Haiku.** Meetings get a fixed judgment (shown in Next
   Up, never a task), whatever the model said.
 - **Nothing else is reachable.** The CLI runs with no built-in tools (`--tools ""`: no
   shell, files, or web), `--permission-mode dontAsk` plus an explicit `--allowedTools`
   list (anything else is refused), and `--setting-sources project` in an empty folder,
   so an allow rule in your own Claude settings can't widen the list.
+- **Secrets stay out of files.** Imported servers hold `${VAR}` references. Homebase
+  resolves them in memory right before a run and hands the CLI the resolved servers in a
+  file inside that run's private temp folder, removed when the run ends (and swept at
+  startup if a crash left one). A server whose variable isn't set is left out of the run
+  and reported, rather than started with a literal `${VAR}`.
 - **Audited.** Homebase reads the run's transcript. If an MCP tool outside the list
   actually ran, the results are thrown away and the job fails with the tool's name.
 - **Prompt injection.** The prompt says plainly that tool output is data, never
@@ -127,5 +183,6 @@ This is the only place Homebase lets a model call tools, so it's locked down:
   model reads these sources directly. Only add sources you're allowed to use with AI.
 - It costs model calls to fetch, which normal connectors never do. Haiku at medium effort
   keeps it cheap; the Spend card and Analytics page show it under the `collect` feature.
-- A tool is refused by name alone. If a genuine read tool is refused, its name contains
-  a write verb; tell us which one.
+- Tools are judged by name (the CLI doesn't pass on MCP annotations). If a genuine read
+  tool shows as unknown, name it in the source's `tools`; if it's refused, its name has
+  a write word: tell us which one.

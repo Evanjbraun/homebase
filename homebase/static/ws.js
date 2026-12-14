@@ -22,6 +22,20 @@ export function send(msg) {
   } catch { return false; }
 }
 
+// The server is up but refused this page's session token: it restarted (for example the
+// login service took over from a terminal), so load the page again to get the new token.
+// At most once a minute, so a real problem can't turn into a reload loop.
+async function reloadIfRestarted() {
+  try {
+    const r = await fetch("/api/health", { cache: "no-store" });
+    const last = Number(sessionStorage.getItem("homebase.reloadedAt") || 0);
+    if (r.ok && Date.now() - last > 60000) {
+      sessionStorage.setItem("homebase.reloadedAt", String(Date.now()));
+      location.reload();
+    }
+  } catch { /* still down: keep retrying */ }
+}
+
 export function connect({ token, onSnapshot, onEvent, onStatus, onOpen }) {
   const state = { lastSeq: 0, awaitingSnapshot: true };
   let backoff = 500;
@@ -30,9 +44,11 @@ export function connect({ token, onSnapshot, onEvent, onStatus, onOpen }) {
     const url = `ws://${location.host}/ws?token=${encodeURIComponent(token)}`;
     socket = new WebSocket(url);
     state.awaitingSnapshot = true;
-    socket.onopen = () => { backoff = 500; onStatus("connected"); onOpen?.(); };
+    let opened = false;
+    socket.onopen = () => { opened = true; backoff = 500; onStatus("connected"); onOpen?.(); };
     socket.onclose = () => {
       onStatus("disconnected");
+      if (!opened) reloadIfRestarted();
       setTimeout(open, backoff);
       backoff = Math.min(backoff * 2, 15000);
     };

@@ -1,10 +1,14 @@
 """Agent collector: one tool-using model run pulls new items from the user's own MCP tools
 (claude.ai connectors or local MCP servers), then decides which ones need action.
 
+It is on by default: turn a Claude connector on (Setup or the Connectors page) and it's
+read; no app registrations. Sources come from the database (the UI) and from
+[[collector.sources]] in config.toml (by hand).
+
 This is the one place Homebase lets a model call tools. The guardrails:
 
-- Only tools named in config.toml. A tool whose name looks like a write (send, post,
-  create, delete, ...) is refused when the config loads, before any run.
+- Only read tools: a tool found on a server must have a read word in its name and no
+  write word; a tool named in a source is refused if its name has a write word.
 - The CLI runs with no built-in tools, `--permission-mode dontAsk`, an explicit
   `--allowedTools` list, and no user/project settings (see ClaudeCLI.run_agent).
 - The transcript is audited: if an MCP tool outside the list ran, nothing is stored.
@@ -25,26 +29,27 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
 from . import store
 from .brain.annotate import Judgment, suggest_tasks, write_annotation
-from .brain.cheap import CHEAP_MODEL
 from .brain.context import BrainContext, load_prompt
 from .brain.providers.base import AgentRun, ProviderError
+from .brain.providers.claude_cli import MCP_WAIT_S
 from .brain.rules import RULES_PROVIDER, judge
 from .brain.schemas import COLLECT_SCHEMA, ITEM_KINDS, CollectedItem, CollectResult
 from .connectors.base import ConnectorHealth, HealthState, RawItem
 from .db import utcnow
 from .hours import local_now
+from .mcp_config import prepare, refs, server_names
 
 PREFIX = "agent:"
 MAX_LOOKBACK = timedelta(hours=24)
 OVERLAP = timedelta(minutes=5)
 UPCOMING = timedelta(hours=24)
-DEFAULT_EVERY_MINUTES = 15
+DEFAULT_EVERY_MINUTES = 30
 MIN_EVERY_MINUTES = 5
 DEFAULT_MAX_ITEMS = 40
 DEFAULT_MAX_USD = 1.0
@@ -52,10 +57,7 @@ WINDOWS = ("new", "upcoming")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _TOOL_RE = re.compile(r"^mcp__[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+$")
 _SERVER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
-TOOLS_CACHE = "collector_tools.json"
-DISCOVER_PROMPT = "Reply with the single word: ok"
-DISCOVER_SYSTEM = "You are checking which tools are available. Do not call any tool."
-DISCOVER_MAX_USD = 0.25  # tool names the CLI last loaded, in the data dir
+TOOLS_CACHE = "collector_tools.json"  # before 0.2: tool memory lived in this file
 _WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 # Verbs that mean a tool changes something. Matched against whole words of the tool's
 # own name (slack_send_message -> send), so nouns like "messages" or "pinned" don't trip it.
@@ -67,15 +69,66 @@ WRITE_WORDS = frozenset({
     "assign", "close", "merge", "comment", "publish", "approve", "reject", "trash", "rename",
     "join", "leave", "pin", "unpin", "star", "subscribe", "unsubscribe", "submit", "execute",
     "deploy", "kick", "ban", "mute", "transition", "resolve", "reopen", "revoke", "grant",
-    "push", "save",
+    "push", "save", "schedule", "snooze", "remind", "start", "stop", "run", "trigger",
+    "invoke", "call", "exec", "eval", "enable", "disable", "restore", "revert", "rollback",
+    "apply", "import", "transfer", "pay", "book", "sign", "lock", "unlock", "clear", "reset",
+    "purge", "drop", "kill", "restart", "notify", "request", "complete", "finish", "follow",
+    "unfollow", "like", "unlike", "vote", "bookmark", "dismiss", "acknowledge", "change",
+    "replace", "append", "prepend", "attach", "detach", "link", "unlink", "store", "record",
+    "install", "uninstall", "configure", "fork", "copy", "duplicate", "block", "unblock",
+    "flag", "unflag", "categorize", "respond", "answer", "confirm", "authenticate",
+    "authorize", "login", "logout", "connect", "disconnect",
+})
+# Words that say a tool only reads. A tool Homebase picks up on its own (a server-level
+# source) must have one of these and no write word: an unfamiliar name is never assumed
+# to be a read. To use one anyway, name it in the source's `tools`.
+READ_WORDS = frozenset({
+    "get", "list", "search", "read", "fetch", "find", "query", "view", "show", "describe",
+    "lookup", "look", "retrieve", "count", "browse", "preview", "inspect", "history", "info",
+    "details",
 })
 # fmt: on
+Verdict = Literal["read", "write", "unknown"]
+
+
+def _words(tool: str) -> list[str]:
+    return [m.lower() for m in _WORD_RE.findall(tool.split("__", 2)[-1])]
 
 
 def write_word(tool: str) -> str | None:
     """The write verb in a tool's name, or None. The name is all we can see before a run."""
-    name = tool.split("__", 2)[-1]
-    return next((w for w in (m.lower() for m in _WORD_RE.findall(name)) if w in WRITE_WORDS), None)
+    return next((w for w in _words(tool) if w in WRITE_WORDS), None)
+
+
+def classify_tool(tool: str) -> tuple[Verdict, str | None]:
+    """("write", verb) if the name has a write word; ("read", word) if it has a read word
+    and no write word; ("unknown", None) otherwise. Write words win: get_or_create writes."""
+    if verb := write_word(tool):
+        return "write", verb
+    word = next((w for w in _words(tool) if w in READ_WORDS), None)
+    return ("read", word) if word else ("unknown", None)
+
+
+def tool_counts(tools: list[str]) -> dict[str, int]:
+    """{"read": n, "write": n, "unknown": n}"""
+    out = {"read": 0, "write": 0, "unknown": 0}
+    for t in tools:
+        out[classify_tool(t)[0]] += 1
+    return out
+
+
+def group_by_server(tools: list[str]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for t in tools:
+        if t.startswith("mcp__"):
+            out.setdefault(tool_server(t), set()).add(t)
+    return out
+
+
+def server_statuses(run: AgentRun, grouped: dict[str, set[str]]) -> dict[str, str]:
+    """The CLI's server statuses; a server it listed tools for but no status (an older
+    CLI that lists tools, not servers) counts as connected."""
+    return {**{name: "connected" for name in grouped}, **run.mcp_servers}
 
 
 def tool_server(tool: str) -> str:
@@ -85,35 +138,149 @@ def tool_server(tool: str) -> str:
 
 
 def resolve_tools(source: CollectorSource, known: list[str] | None) -> list[str]:
-    """The source's allowlist: its exact tools, plus every read tool the CLI last loaded
-    from its servers. Code decides what is allowed; Haiku decides what to call."""
+    """The source's allowlist: its exact tools, plus every tool the CLI last loaded from
+    its servers whose name says it only reads. Code decides what is allowed; Haiku
+    decides what to call."""
     out = list(source.tools)
     for t in known or []:
-        ok = _TOOL_RE.match(t) and tool_server(t) in source.servers and not write_word(t)
-        if ok and t not in out:
+        ok = _TOOL_RE.match(t) and tool_server(t) in source.servers
+        if ok and classify_tool(t)[0] == "read" and t not in out:
             out.append(t)
     return out
 
 
-def load_tool_cache(path: Path | None) -> list[str] | None:
-    if path is None or not path.exists():
-        return None
-    try:
-        tools = json.loads(path.read_text(encoding="utf-8")).get("tools")
-    except (ValueError, OSError):
-        return None
-    return [str(t) for t in tools] if isinstance(tools, list) else None
+# ---------------------------------------------------------------- MCP servers (SQLite)
+
+CONNECTOR_PREFIX = "claude_ai_"
+NOT_READY_HELP = {
+    "pending": "didn't finish connecting within {wait}s. Scan again, or wait longer (--wait 60).",
+    "needs-auth": "needs sign-in. {signin}",
+    "failed": "failed to start or connect. Check its command or URL, or `claude mcp list`.",
+    "disabled": "is disabled in your Claude settings.",
+    "missing-env": "needs {vars}: set it in Homebase's environment, or import the server "
+    "again with secrets in the OS keyring (Setup).",
+}
 
 
-def save_tool_cache(path: Path | None, run: AgentRun) -> None:
-    if path is None or run.available_tools is None:
+def server_origin(name: str, homebase: set[str]) -> str:
+    if name in homebase:
+        return "Homebase mcp.json"
+    if name.startswith(CONNECTOR_PREFIX):
+        return "claude.ai connector"
+    return "Claude"
+
+
+def note_for(
+    status: str, name: str, wait_s: float = MCP_WAIT_S, missing: list[str] | None = None
+) -> str:
+    signin = (
+        "Reconnect it in claude.ai → Settings → Connectors."
+        if name.startswith(CONNECTOR_PREFIX)
+        else "Run `claude`, then `/mcp`, and sign in to it."
+    )
+    tmpl = NOT_READY_HELP.get(status, "isn't usable ({status}).")
+    vars_ = refs(missing or [])
+    return f"{pretty_server(name)} " + tmpl.format(
+        wait=int(wait_s), signin=signin, vars=vars_, status=status
+    )
+
+
+def pretty_server(name: str) -> str:
+    """claude_ai_Google_Calendar -> Google Calendar"""
+    return name.removeprefix(CONNECTOR_PREFIX).replace("_", " ").strip() or name
+
+
+def known_tools(conn: sqlite3.Connection) -> list[str] | None:
+    """Tool names remembered from scans and runs, or None if Homebase should look again
+    (never looked, or mcp.json changed since)."""
+    rows = conn.execute("SELECT tools, stale FROM mcp_servers").fetchall()
+    if not rows or any(r["stale"] for r in rows):
+        return None
+    return sorted({str(t) for r in rows for t in json.loads(r["tools"] or "[]")})
+
+
+def list_servers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    out = []
+    for r in conn.execute("SELECT * FROM mcp_servers ORDER BY name"):
+        d = dict(r)
+        d["tools"] = json.loads(d["tools"] or "[]")
+        d["stale"] = bool(d["stale"])
+        out.append(d)
+    return out
+
+
+def upsert_server(
+    conn: sqlite3.Connection,
+    name: str,
+    *,
+    status: str,
+    tools: list[str] | None = None,
+    origin: str | None = None,
+    note: str | None = None,
+) -> None:
+    """Record what a scan or run saw. tools=None keeps the remembered tools."""
+    now = utcnow()
+    conn.execute(
+        "INSERT INTO mcp_servers (name, status, origin, tools, note, stale, seen_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT(name) DO UPDATE SET"
+        " status = excluded.status, origin = COALESCE(excluded.origin, origin),"
+        " tools = CASE WHEN ? THEN excluded.tools ELSE tools END, note = excluded.note,"
+        " stale = 0, seen_at = excluded.seen_at, updated_at = excluded.updated_at",
+        (name, status, origin, json.dumps(sorted(tools or [])), note, now, now, tools is not None),
+    )
+
+
+def remember_run(conn: sqlite3.Connection, run: AgentRun, homebase: set[str] | None = None) -> None:
+    """Remember the MCP tools the CLI loaded, per server.
+
+    A server that wasn't connected when the CLI reported (pending: it connects later, or
+    on its first tool call) keeps the tools remembered from before, so a slow server
+    never empties an allowlist. Tools that ran successfully count as loaded too.
+    """
+    if run.available_tools is None:
         return
-    data = {
-        "updated_at": utcnow(),
-        "tools": sorted(t for t in run.available_tools if t.startswith("mcp__")),
-        "servers": run.mcp_servers,
-    }
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    homebase = homebase or set()
+    old = {s["name"]: set(s["tools"]) for s in list_servers(conn)}
+    fresh = group_by_server(run.available_tools + [c.name for c in run.calls if c.ok])
+    for name, status in server_statuses(run, fresh).items():
+        if status == "connected":
+            tools = fresh.get(name, set())  # a connected server lists all it has
+        else:
+            tools = old.get(name, set()) | fresh.get(name, set())
+        upsert_server(
+            conn,
+            name,
+            status=status,
+            tools=sorted(tools),
+            origin=server_origin(name, homebase),
+            note=None if status == "connected" else note_for(status, name),
+        )
+
+
+def mark_stale(conn: sqlite3.Connection) -> None:
+    """mcp.json changed: the next run looks at the tools again."""
+    conn.execute("UPDATE mcp_servers SET stale = 1")
+
+
+def import_tool_cache(conn: sqlite3.Connection, path: Path) -> bool:
+    """One-time move of collector_tools.json (before 0.2) into SQLite."""
+    if not path.exists():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not conn.execute("SELECT 1 FROM mcp_servers LIMIT 1").fetchone():
+        by: dict[str, list[str]] = {}
+        for t in data.get("tools") or [] if isinstance(data, dict) else []:
+            by.setdefault(tool_server(str(t)), []).append(str(t))
+        servers = (data.get("servers") if isinstance(data, dict) else None) or {}
+        for name in set(by) | set(servers):
+            upsert_server(
+                conn, name, status=str(servers.get(name, "unknown")), tools=by.get(name, [])
+            )
+    path.unlink(missing_ok=True)
+    return True
 
 
 @dataclass(frozen=True)
@@ -124,13 +291,26 @@ class CollectorSource:
     kinds: tuple[str, ...] = tuple(ITEM_KINDS)
     window: str = "new"
     servers: tuple[str, ...] = ()  # every read tool on these servers; Haiku picks which to call
+    origin: str = field(default="config", compare=False)  # config (config.toml) | ui (SQLite)
 
     @property
     def id(self) -> str:
         return PREFIX + self.name
 
+    def public(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "servers": list(self.servers),
+            "tools": list(self.tools),
+            "kinds": list(self.kinds),
+            "window": self.window,
+            "look_for": self.look_for,
+            "origin": self.origin,
+        }
+
     @classmethod
-    def from_dict(cls, d: Any) -> CollectorSource:
+    def from_dict(cls, d: Any, origin: str = "config") -> CollectorSource:
         if not isinstance(d, dict):
             raise ValueError("each [[collector.sources]] entry must be a table")
         name = str(d.get("name") or "")
@@ -169,12 +349,13 @@ class CollectorSource:
             tuple(kinds),
             window,
             tuple(dict.fromkeys(servers)),
+            origin,
         )
 
 
 @dataclass
 class CollectorConfig:
-    enabled: bool = False
+    enabled: bool = True  # on by default: it only runs once a source is turned on
     every_minutes: int = DEFAULT_EVERY_MINUTES
     provider: str | None = None
     model: str | None = None
@@ -198,7 +379,7 @@ def load_collector_config(raw: dict[str, Any]) -> CollectorConfig:
         return CollectorConfig()
     if not isinstance(section, dict):
         return CollectorConfig(broken=[(PREFIX + "config", "[collector] must be a table")])
-    cfg = CollectorConfig(enabled=bool(section.get("enabled", False)))
+    cfg = CollectorConfig(enabled=bool(section.get("enabled", True)))
     problems: list[str] = []
 
     def num(key: str, default: Any, lo: float, hi: float, kind: type) -> Any:
@@ -233,6 +414,76 @@ def load_collector_config(raw: dict[str, Any]) -> CollectorConfig:
         cfg.sources.append(src)
     if problems:
         cfg.broken.append((PREFIX + "config", "; ".join(problems)))
+    return cfg
+
+
+# ---------------------------------------------------------------- sources from the UI (SQLite)
+
+
+def db_sources(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": r["name"],
+            "servers": json.loads(r["servers"]),
+            "tools": json.loads(r["tools"]),
+            "kinds": json.loads(r["kinds"]),
+            "window": r["time_window"],
+            "look_for": r["look_for"],
+        }
+        for r in conn.execute("SELECT * FROM collector_sources ORDER BY created_at, name")
+    ]
+
+
+def save_source(conn: sqlite3.Connection, entry: dict[str, Any]) -> CollectorSource:
+    """Validate and store a source (new or edited). Raises ValueError, never stores a
+    write tool or a bad name."""
+    src = CollectorSource.from_dict(entry, origin="ui")
+    now = utcnow()
+    conn.execute(
+        "INSERT INTO collector_sources (name, servers, tools, kinds, time_window, look_for,"
+        " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE"
+        " SET servers = excluded.servers, tools = excluded.tools, kinds = excluded.kinds,"
+        " time_window = excluded.time_window, look_for = excluded.look_for,"
+        " updated_at = excluded.updated_at",
+        (
+            src.name,
+            json.dumps(list(src.servers)),
+            json.dumps(list(src.tools)),
+            json.dumps(list(src.kinds)),
+            src.window,
+            src.look_for,
+            now,
+            now,
+        ),
+    )
+    return src
+
+
+def delete_db_source(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("DELETE FROM collector_sources WHERE name = ?", (name,)).rowcount > 0
+
+
+def effective_config(
+    raw: dict[str, Any], conn: sqlite3.Connection | None, enabled: bool | None = None
+) -> CollectorConfig:
+    """config.toml's [collector] plus the sources turned on in the UI. `enabled` is the
+    on/off switch saved from the UI; None follows config.toml (default: on)."""
+    cfg = load_collector_config(raw)
+    if enabled is not None:
+        cfg.enabled = enabled
+    for i, entry in enumerate(db_sources(conn) if conn is not None else []):
+        try:
+            src = CollectorSource.from_dict(entry, origin="ui")
+        except ValueError as exc:
+            cfg.broken.append((PREFIX + str(entry.get("name") or f"ui-{i + 1}"), str(exc)))
+            continue
+        if cfg.source(src.id):
+            msg = (
+                f"{src.name!r} is defined in config.toml and in the UI; the config.toml one is used"
+            )
+            cfg.broken.append((src.id + "-dup", msg))
+            continue
+        cfg.sources.append(src)
     return cfg
 
 
@@ -330,7 +581,6 @@ async def run_collect(
     sources: list[CollectorSource],
     *,
     mcp_config: Path | None = None,
-    tools_cache: Path | None = None,
 ) -> CollectOutcome:
     out = CollectOutcome()
     if not sources:
@@ -340,17 +590,41 @@ async def run_collect(
         raise ProviderError(
             "unavailable", f"{ctx.provider.id} can't run the collector (it needs claude_cli)"
         )
-    mcp = str(mcp_config) if mcp_config and mcp_config.exists() else None
-    known = load_tool_cache(tools_cache)
+    try:
+        mcp = prepare(mcp_config)
+    except ValueError as exc:
+        for s in sources:
+            _fail(ctx.conn, out, s, ConnectorHealth("error", f"mcp.json isn't valid JSON: {exc}"))
+        return out
+    homebase = server_names(mcp_config)
+    known = known_tools(ctx.conn)
     if known is None and any(s.servers for s in sources):
-        # First run with server-level sources: learn the tool names (no tools allowed).
-        found = await _discover(run_agent, ctx, mcp)
-        save_tool_cache(tools_cache, found)
-        known = found.available_tools
-    allow = {s.name: resolve_tools(s, known) for s in sources}
+        # First run with server-level sources (or mcp.json changed): learn the tool names.
+        from .scan import discover
+
+        try:
+            found = await discover(ctx.provider, mcp, model=ctx.model, timeout_s=ctx.timeout_s)
+        except ProviderError as exc:
+            if exc.usage is not None:
+                ctx.record(exc.usage, ctx.model)
+            raise
+        ctx.record(found.result.usage, found.result.model)
+        remember_run(ctx.conn, found, homebase)
+        known = known_tools(ctx.conn) or found.available_tools
+    allow = {
+        s.name: [t for t in resolve_tools(s, known) if tool_server(t) not in mcp.missing]
+        for s in sources
+    }
     for s in [s for s in sources if not allow[s.name]]:
-        servers = ", ".join(s.servers) or "-"
-        msg = f"no read tools found on server(s) {servers}; run `homebase tools` to see them"
+        unset = sorted({v for x in s.servers for v in mcp.missing.get(x, [])})
+        if unset:
+            msg = note_for("missing-env", s.name, missing=unset)
+        else:
+            servers = ", ".join(s.servers) or "-"
+            msg = (
+                f"no read tools found on server(s) {servers}; run `homebase tools` to see"
+                " what loaded and why"
+            )
         _fail(ctx.conn, out, s, ConnectorHealth("error", msg))
     sources = [s for s in sources if allow[s.name]]
     if not sources:
@@ -376,7 +650,8 @@ async def run_collect(
             effort=ctx.effort,
             timeout_s=ctx.timeout_s,
             allowed_tools=tools,
-            mcp_config=mcp,
+            mcp_config=mcp.path,
+            mcp_servers=mcp.servers,
             max_usd=cfg.max_usd_per_run,
         )
         ctx.record(run.result.usage, run.result.model)
@@ -394,7 +669,7 @@ async def run_collect(
             out.health[s.id] = health
         raise
     out.tools_called = sum(1 for c in run.calls if c.name.startswith("mcp__"))
-    save_tool_cache(tools_cache, run)  # new tools on a server are allowed from the next run
+    remember_run(ctx.conn, run, homebase)  # new tools on a server are allowed from the next run
 
     missing_tools = _missing_tools(run, tools)
     by_name = {s.name: s for s in sources}
@@ -412,7 +687,11 @@ async def run_collect(
             if entry.status != "ok" or len(gone) == len(allow[src.name]):
                 msg = entry.message or "the agent couldn't read this source"
                 if gone:
-                    msg = f"tools not available: {', '.join(gone)}. {msg}"
+                    states = sorted(
+                        {f"{tool_server(t)}: {run.mcp_servers.get(tool_server(t), 'not loaded')}"
+                         for t in gone}
+                    )  # fmt: skip
+                    msg = f"tools not available ({'; '.join(states)}): {', '.join(gone)}. {msg}"
                 state: HealthState = "needs_auth" if entry.status == "needs_auth" else "error"
                 _fail(ctx.conn, out, src, ConnectorHealth(state, msg[:300]))
                 continue
@@ -432,32 +711,14 @@ async def run_collect(
     return out
 
 
-async def _discover(run_agent: Any, ctx: BrainContext, mcp: str | None) -> AgentRun:
-    try:
-        run: AgentRun = await run_agent(
-            DISCOVER_PROMPT,
-            system=DISCOVER_SYSTEM,
-            schema=None,
-            model=ctx.model,
-            effort="low",
-            timeout_s=ctx.timeout_s,
-            allowed_tools=[],
-            mcp_config=mcp,
-            max_usd=DISCOVER_MAX_USD,
-        )
-    except ProviderError as exc:
-        if exc.usage is not None:
-            ctx.record(exc.usage, ctx.model)
-        raise
-    ctx.record(run.result.usage, run.result.model)
-    return run
-
-
 def _missing_tools(run: AgentRun, wanted: list[str]) -> set[str]:
+    """Allowed tools the CLI didn't load. A server still connecting (pending) when the CLI
+    reported isn't counted as missing: it connects on first use. A tool that ran is there."""
     if run.available_tools is None:
         return set()  # the CLI didn't say; trust the agent's own status
-    have = set(run.available_tools)
-    return {t for t in wanted if t not in have}
+    have = set(run.available_tools) | {c.name for c in run.calls if c.ok}
+    pending = {s for s, st in run.mcp_servers.items() if st == "pending"}
+    return {t for t in wanted if t not in have and tool_server(t) not in pending}
 
 
 def _fail(
@@ -616,18 +877,3 @@ def register_sources(conn: sqlite3.Connection, cfg: CollectorConfig) -> None:
         meta = {"collector": True, "broken": True, "kinds": [], "tools": []}
         conn.execute("UPDATE connectors SET config = ? WHERE id = ?", (json.dumps(meta), cid))
         store.record_health(conn, cid, ConnectorHealth("error", msg), synced=False)
-
-
-async def discover_tools(provider: Any, mcp_config: Path | None) -> AgentRun:
-    """One tiny run with no tools allowed, to read which MCP tools the CLI loads."""
-    return await provider.run_agent(  # type: ignore[no-any-return]
-        DISCOVER_PROMPT,
-        system=DISCOVER_SYSTEM,
-        schema=None,
-        model=CHEAP_MODEL["claude_cli"],
-        effort="low",
-        timeout_s=180,
-        allowed_tools=[],
-        mcp_config=str(mcp_config) if mcp_config else None,
-        max_usd=DISCOVER_MAX_USD,
-    )

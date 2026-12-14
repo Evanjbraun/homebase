@@ -22,9 +22,12 @@ from homebase.brain.providers.fake import FakeProvider
 from homebase.collector import (
     CollectorConfig,
     CollectorSource,
+    known_tools,
     load_collector_config,
     register_sources,
     run_collect,
+    tool_server,
+    upsert_server,
     window_for,
     write_word,
 )
@@ -168,7 +171,7 @@ def test_config_loads_sources_and_refuses_writes() -> None:
     assert "isn't an MCP tool name" in broken["agent:shell"]
     assert "look_for" in broken["agent:nolook"]
     assert "agent:slack-dup" in broken and "agent:source-7" in broken
-    assert "every_minutes" in broken["agent:config"] and cfg.every_minutes == 15
+    assert "every_minutes" in broken["agent:config"] and cfg.every_minutes == 30  # the default
     assert not load_collector_config({}).active
     assert not load_collector_config(
         {"collector": {**CONFIG["collector"], "enabled": False}}
@@ -325,8 +328,12 @@ if args == ["--version"]:
     print("9.9.9 (stub)"); sys.exit(0)
 if args == ["--help"]:
     print(HELP); sys.exit(0)
+mcp = args[args.index("--mcp-config") + 1] if "--mcp-config" in args else None
+mcp_text = pathlib.Path(mcp).read_text() if mcp and os.path.exists(mcp) else None
 log.write_text(json.dumps({"argv": args, "stdin": sys.stdin.read(),
-                           "tool_search": os.environ.get("ENABLE_TOOL_SEARCH")}))
+                           "tool_search": os.environ.get("ENABLE_TOOL_SEARCH"),
+                           "nonblocking": os.environ.get("MCP_CONNECTION_NONBLOCKING"),
+                           "cwd": os.getcwd(), "mcp": mcp_text}))
 print(OUT)
 """
 
@@ -461,7 +468,7 @@ def test_collect_job_runs_and_respects_kill_switch(tmp_path: Path) -> None:
     fake = FakeProvider(agent_output=answer(slack=[item("1")]))
     s = _scheduler(tmp_path, fake)
     job = s.get_job("collect")
-    assert job and job["enabled"] and job["schedule"] == {"every_minutes": 15}
+    assert job and job["enabled"] and job["schedule"] == {"every_minutes": 30}
     assert job["provider"] == "fake"
     run = asyncio.run(s.run_job("collect", "manual", chain=False))
     assert run["status"] == "ok" and run["items_out"] == 1 and run["usage"]
@@ -597,48 +604,54 @@ def test_servers_config_and_resolution() -> None:
     assert "list `servers`" in msgs["agent:a"] and "server names" in msgs["agent:b"]
 
 
-def _server_env(tmp_path: Path, fake: FakeProvider) -> tuple[Env, Path]:
-    env = Env(tmp_path, fake, SERVER_CONFIG)
-    return env, tmp_path / "collector_tools.json"
+def _server_env(tmp_path: Path, fake: FakeProvider) -> Env:
+    return Env(tmp_path, fake, SERVER_CONFIG)
 
 
-def _collect(env: Env, cache: Path) -> Any:
+def _remember(env: Env, tools: list[str]) -> None:
+    """What an earlier scan or run left in SQLite."""
+    for server in {tool_server(t) for t in tools}:
+        mine = [t for t in tools if tool_server(t) == server]
+        upsert_server(env.conn, server, status="connected", tools=mine)
+
+
+def _collect(env: Env) -> Any:
     ctx = BrainContext(
         env.conn, env.settings, env.provider, "haiku", "PROFILE", "collect", clock=env.clock
     )
-    return asyncio.run(run_collect(ctx, env.cfg, env.cfg.sources, tools_cache=cache))
+    return asyncio.run(run_collect(ctx, env.cfg, env.cfg.sources))
 
 
 def test_first_server_run_discovers_tools_then_collects(tmp_path: Path) -> None:
     fake = Loaded(
         LOADED, agent_output=lambda p: answer(slack=[item("1")]) if "SOURCES" in p else {}
     )
-    env, cache = _server_env(tmp_path, fake)
-    _collect(env, cache)
+    env = _server_env(tmp_path, fake)
+    _collect(env)
     discover, collect = fake.agent_requests
     assert discover["allowed_tools"] == [] and discover["effort"] == "low"  # nothing can run
     assert collect["allowed_tools"] == sorted(LOADED[:2])  # the send tool is never allowed
     assert "slack_send_message" not in collect["prompt"]
-    assert json.loads(cache.read_text())["tools"] == sorted(LOADED)
+    assert known_tools(env.conn) == sorted(LOADED)  # remembered in SQLite
     assert env.count("items") == 1 and env.connector("agent:slack")["health"] == "ok"
 
 
 def test_cached_tools_skip_discovery_and_new_tools_join_next_run(tmp_path: Path) -> None:
     fake = Loaded(LOADED, agent_output=lambda p: answer(slack=[]) if "SOURCES" in p else {})
-    env, cache = _server_env(tmp_path, fake)
-    cache.write_text(json.dumps({"tools": LOADED[:1]}), encoding="utf-8")
-    _collect(env, cache)
-    assert len(fake.agent_requests) == 1  # cache present: no discovery call
+    env = _server_env(tmp_path, fake)
+    _remember(env, LOADED[:1])
+    _collect(env)
+    assert len(fake.agent_requests) == 1  # tools remembered: no discovery call
     assert fake.agent_requests[0]["allowed_tools"] == LOADED[:1]
-    _collect(env, cache)  # the first run saw read_thread loaded: it's allowed now
+    _collect(env)  # the first run saw read_thread loaded: it's allowed now
     assert fake.agent_requests[1]["allowed_tools"] == sorted(LOADED[:2])
 
 
 def test_server_with_no_read_tools_fails_without_a_run(tmp_path: Path) -> None:
     fake = Loaded(["mcp__claude_ai_Slack__slack_send_message"])
-    env, cache = _server_env(tmp_path, fake)
-    cache.write_text(json.dumps({"tools": fake.loaded}), encoding="utf-8")
-    out = _collect(env, cache)
+    env = _server_env(tmp_path, fake)
+    _remember(env, fake.loaded)
+    out = _collect(env)
     slack = env.connector("agent:slack")
     assert slack["health"] == "error" and "no read tools" in slack["health_msg"]
     assert fake.calls == 0 and out.all_failed

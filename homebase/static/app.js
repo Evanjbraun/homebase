@@ -19,12 +19,13 @@ import * as analytics from "./views/analytics.js";
 import * as jobs from "./views/jobs.js";
 import * as connectors from "./views/connectors.js";
 import * as settings from "./views/settings.js";
+import * as setup from "./views/setup.js";
 
-const VIEWS = { home, inbox, tasks, agents, analytics, jobs, connectors, settings };
+const VIEWS = { home, inbox, tasks, agents, analytics, jobs, connectors, settings, setup };
 const NAV = [
   ["home", "Home", "home"], ["inbox", "Inbox", "inbox"], ["tasks", "Tasks", "tasks"],
   ["agents", "Agents", "agents"], ["analytics", "Analytics", "analytics"], ["jobs", "Jobs", "jobs"],
-  ["connectors", "Connectors", "connectors"], ["settings", "Settings", "settings"],
+  ["connectors", "Connectors", "connectors"], ["settings", "Settings", "settings"], ["setup", "Setup", "check"],
 ];
 
 const navEl = document.getElementById("nav");
@@ -143,7 +144,9 @@ function renderStatus() {
       h("span", { class: "sep" }),
       h("span", {}, lastSync ? `Last sync ${timeAgo(lastSync)}` : "Not synced yet"),
       state.agents.length ? [h("span", { class: "sep" }), h("span", {}, `${state.agents.length} agents${waiting ? ` · ${waiting} waiting on you` : ""}`)] : null,
-      state.demo ? [h("span", { class: "sep" }), h("span", {}, "Demo data")] : null),
+      state.demo ? [h("span", { class: "sep" }), h("span", {}, "Demo data")] : null,
+      !state.demo && state.runMode === "terminal" ? [h("span", { class: "sep" }),
+        h("a", { href: "#/settings", class: "status-link", title: "It stops when that terminal closes. Install the login service to keep it running." }, "Running from a terminal")] : null),
     h("div", { class: "grp" },
       h("button", { type: "button", class: "status-shortcuts", onclick: () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "?" })), title: "Keyboard shortcuts" },
         icon("help", { size: 13 }), "Shortcuts"),
@@ -236,6 +239,13 @@ installKeys();
 installAgentDialogs();
 subscribe(renderAll);
 subscribe(checkNotifications);
+// First run: nothing is set up yet, so open Setup instead of an empty Home (once per load).
+let firstRunChecked = false;
+subscribe((s) => {
+  if (firstRunChecked || !s.ready) return;
+  firstRunChecked = true;
+  if (s.setup?.needed && (!location.hash || location.hash === "#/" || location.hash === "#/home")) location.hash = "#/setup";
+});
 startRouter((r) => {
   closeAgentDialog();
   route = r;

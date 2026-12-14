@@ -54,3 +54,9 @@ export function safeUrl(url) {
     return null;
   }
 }
+
+// A form's status line: plain text, or an error.
+export function setStatus(el, text, bad = false) {
+  el.className = bad ? "err" : "form-status";
+  el.textContent = text;
+}

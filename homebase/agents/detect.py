@@ -13,7 +13,6 @@ Rules, verified against real process trees on Windows:
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -74,7 +73,7 @@ class DetectedSession:
 
 
 def _base(name: str) -> str:
-    return os.path.basename(name).lower()
+    return re.split(r"[\\/]", name)[-1].lower()  # either separator, on any OS
 
 
 def classify(name: str, cmdline: tuple[str, ...]) -> str | None:

@@ -84,6 +84,11 @@ RUNTIME_DEFAULTS: dict[str, Any] = {
     "notify.agents": True,
     "email.view": "important",
     "email.provider": "all",
+    "setup.done": False,  # the first-run Setup page was finished or dismissed
+    "collector.enabled": None,  # None: follow config.toml [collector] enabled (default on)
+    "brief.notes": "",  # your section of the agent brief (agents.md)
+    "brief.written": "",  # the notes as last written to agents.md (to spot edits there)
+    "brief.facts": {},  # account summaries seen by Setup, for the brief
 }
 _CONFIG_PATHS = {"triage.batch_size": ("jobs", "triage", "batch_size")}
 _HOURS_RE = re.compile(r"^\d{2}:\d{2}-\d{2}:\d{2}$")
@@ -141,6 +146,8 @@ class RuntimeSettings:
         return json.loads(row["value"]) if row else self._base(key)
 
     def set(self, key: str, value: Any) -> None:
+        if key == "collector.enabled" and not isinstance(value, bool):
+            raise ValueError("collector.enabled must be true/false")
         if key.startswith("connectors.") and key.endswith(".ai_allowed"):
             _coerce(key, value, True)
         elif key == "connectors.msgraph.email_only":
@@ -149,6 +156,7 @@ class RuntimeSettings:
             "connectors.msgraph.client_id",
             "connectors.msgraph.tenant",
             "connectors.gmail.client_id",
+            "connectors.github.host",
         ):
             _coerce(key, value, "")
         elif key in RUNTIME_DEFAULTS:
@@ -186,6 +194,12 @@ class RuntimeSettings:
         ):
             out[row["key"]] = json.loads(row["value"])
         return out
+
+
+def github_host(config: Config, settings: RuntimeSettings | None = None) -> str | None:
+    """The GitHub host: saved from Setup or the GitHub card, else config.toml."""
+    saved = settings.get("connectors.github.host") if settings is not None else None
+    return saved or ((config.raw.get("connectors") or {}).get("github") or {}).get("host")
 
 
 # Items carry their product source; AI permission is set per connector.

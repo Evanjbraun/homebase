@@ -27,7 +27,7 @@ from .brain.providers.base import Provider, ProviderError, Usage
 from .brain.rules import apply_rules
 from .brain.triage import run_triage
 from .collector import PREFIX as COLLECTOR_PREFIX
-from .collector import TOOLS_CACHE, CollectorConfig, run_collect
+from .collector import CollectorConfig, run_collect
 from .connectors.base import Connector
 from .cron import Cron
 from .db import utcnow
@@ -45,6 +45,9 @@ BACKOFF_BASE_S = 60
 BACKOFF_CAP_S = 3600
 DEFAULT_DIGEST_CRON = ["30 8 * * 1-5", "0 13 * * 1-5"]
 Broadcast = Callable[[str, Any], Awaitable[int]]
+
+
+JobRow = tuple[str, str, str, dict[str, Any], str | None, str | None]
 
 
 def _iso(t: datetime) -> str:
@@ -95,17 +98,7 @@ class Scheduler:
         def cfg(name: str, key: str) -> Any:
             return None if self.config.demo else (jobs_cfg.get(name) or {}).get(key)
 
-        rows: list[tuple[str, str, str, dict[str, Any], str | None, str | None]] = [
-            (
-                f"sync:{cid}",
-                f"Sync {cid}",
-                f"sync:{cid}",
-                {"every_minutes": 5, "working_hours_only": not self.config.demo},
-                None,
-                None,
-            )
-            for cid in self.connectors
-        ]
+        rows = [self._sync_row(cid) for cid in self.connectors]
         rows.append(
             (
                 "triage",
@@ -126,15 +119,7 @@ class Scheduler:
                 cfg("digest", "model"),
             )
         )
-        for job_id, name, kind, schedule, provider, model in rows:
-            self.conn.execute(
-                "INSERT OR IGNORE INTO jobs (id, name, kind, schedule, enabled, provider, model)"
-                " VALUES (?, ?, ?, ?, 1, ?, ?)",
-                (job_id, name, kind, json.dumps(schedule), provider, model),
-            )
-            row = self.get_job(job_id)
-            if row and row["next_run_at"] is None:
-                self._set_next(job_id, self._next_run(row, None))
+        self._insert_jobs(rows)
         if self.news is not None:
             self._seed_news(self.news)
         self._seed_collector(self.collector or CollectorConfig())
@@ -169,8 +154,47 @@ class Scheduler:
                 self._set_next("collect", None)
         row = self.get_job("collect")
         assert row is not None
-        if row["next_run_at"] is None:
+        if row["last_run_at"] is None:
+            self._set_next("collect", self.now())  # first run right away, not a full interval later
+        elif row["next_run_at"] is None:
             self._set_next("collect", self._next_run(row, None))
+
+    def set_collector(self, c: CollectorConfig) -> list[str]:
+        """Apply a reloaded [collector]. Sources that are new or changed run right away.
+        Returns their ids."""
+        old = {s.id: s for s in (self.collector.sources if self.collector else [])}
+        self.collector = c
+        self._seed_collector(c)
+        changed = [s.id for s in c.sources if old.get(s.id) != s]
+        if changed and c.active:
+            self.collect_soon()
+        return changed
+
+    def collect_soon(self) -> None:
+        job = self.get_job("collect")
+        if job is not None and job["enabled"]:
+            self._set_next("collect", self.now())
+
+    def set_connectors(self, connectors: list[Connector]) -> None:
+        """Swap in rebuilt connectors (config reload) and add sync jobs for new ones."""
+        self.connectors = {c.id: c for c in connectors}
+        self._insert_jobs([self._sync_row(cid) for cid in self.connectors])
+
+    def _sync_row(self, cid: str) -> JobRow:
+        schedule = {"every_minutes": 5, "working_hours_only": not self.config.demo}
+        return (f"sync:{cid}", f"Sync {cid}", f"sync:{cid}", schedule, None, None)
+
+    def _insert_jobs(self, rows: list[JobRow]) -> None:
+        """Add jobs that don't exist yet (user edits to existing ones stay) and schedule them."""
+        for job_id, name, kind, schedule, provider, model in rows:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO jobs (id, name, kind, schedule, enabled, provider, model)"
+                " VALUES (?, ?, ?, ?, 1, ?, ?)",
+                (job_id, name, kind, json.dumps(schedule), provider, model),
+            )
+            row = self.get_job(job_id)
+            if row and row["next_run_at"] is None:
+                self._set_next(job_id, self._next_run(row, None))
 
     def _seed_news(self, news: NewsService) -> None:
         """Off by default in real mode ([news] enabled = true, or the switch on the card)."""
@@ -314,11 +338,14 @@ class Scheduler:
 
     # ---------- running ----------
 
-    def launch(self, job_id: str, trigger: str) -> asyncio.Task[dict[str, Any]] | None:
-        """Start a job unless it's already running (single-flight)."""
+    def launch(
+        self, job_id: str, trigger: str, *, only: list[str] | None = None
+    ) -> asyncio.Task[dict[str, Any]] | None:
+        """Start a job unless it's already running (single-flight). `only`: for collect,
+        run just these source ids (Test now)."""
         if job_id in self._running:
             return None
-        task = asyncio.create_task(self.run_job(job_id, trigger))
+        task = asyncio.create_task(self.run_job(job_id, trigger, only=only))
         self._running[job_id] = task
         task.add_done_callback(lambda _: self._running.pop(job_id, None))
         return task
@@ -327,7 +354,9 @@ class Scheduler:
         task = self.launch(job_id, "manual")
         return await task if task else None
 
-    async def run_job(self, job_id: str, trigger: str, *, chain: bool = True) -> dict[str, Any]:
+    async def run_job(
+        self, job_id: str, trigger: str, *, chain: bool = True, only: list[str] | None = None
+    ) -> dict[str, Any]:
         job = self.get_job(job_id)
         if job is None:
             raise KeyError(job_id)
@@ -389,7 +418,7 @@ class Scheduler:
                         if t.pending and t.annotated_ids:
                             follow_up = "triage"  # next batch; still bounded by run limits
                     elif job["kind"] == "collect":
-                        status, error, items_in, items_out = await self._run_collect(ctx)
+                        status, error, items_in, items_out = await self._run_collect(ctx, only)
                     else:
                         d = await run_digest(ctx)
                         items_in, items_out = d.items_in, 1 if d.digest_id else 0
@@ -426,12 +455,14 @@ class Scheduler:
                 await self._release_ai()
 
         finished = self.now()
-        if status in ("error", "rate_limited"):
+        next_run: datetime | None = None
+        test_run = only is not None  # one source, on demand: no backoff, schedule untouched
+        if status in ("error", "rate_limited") and not test_run:
             n = self._failures.get(job_id, 0) + 1
             self._failures[job_id] = n
             delay = retry_after or min(BACKOFF_BASE_S * 2 ** (n - 1), BACKOFF_CAP_S)
-            next_run: datetime | None = finished + timedelta(seconds=delay)
-        else:
+            next_run = finished + timedelta(seconds=delay)
+        elif not test_run:
             self._failures.pop(job_id, None)
             next_run = self._next_run(job, finished)
         self.conn.execute(
@@ -441,7 +472,7 @@ class Scheduler:
         )
         self.conn.execute("UPDATE jobs SET last_run_at = ? WHERE id = ?", (_iso(finished), job_id))
         scheduled = "every_minutes" in job["schedule"] or "cron" in job["schedule"]
-        if scheduled or status in ("error", "rate_limited"):
+        if not test_run and (scheduled or status in ("error", "rate_limited")):
             self._set_next(job_id, next_run)
         if is_ai and usage:  # every AI run is audited (counts only, no content)
             self.conn.execute(
@@ -520,11 +551,15 @@ class Scheduler:
         news.prune()
         return status, "; ".join(notes) or None, collected.new, kept
 
-    async def _run_collect(self, ctx: BrainContext) -> tuple[str, str | None, int, int]:
-        """One agent run over every enabled collector source. Returns
+    async def _run_collect(
+        self, ctx: BrainContext, only: list[str] | None = None
+    ) -> tuple[str, str | None, int, int]:
+        """One agent run over every enabled collector source (or just `only`). Returns
         (status, note, items the agent returned, items new or changed)."""
         c = self.collector
         sources = [s for s in (c.sources if c else []) if store.connector_enabled(self.conn, s.id)]
+        if only is not None:
+            sources = [s for s in sources if s.id in only]
         if c is None or not sources:
             return "skipped_disabled", None, 0, 0
         try:
@@ -533,7 +568,6 @@ class Scheduler:
                 c,
                 sources,
                 mcp_config=self.config.data_dir / "mcp.json",
-                tools_cache=self.config.data_dir / TOOLS_CACHE,
             )
         finally:
             await self.broadcast("connectors.updated", store.list_connectors(self.conn))

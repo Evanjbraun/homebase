@@ -15,6 +15,19 @@ TOKEN = "test-token"
 WS = f"ws://127.0.0.1:{PORT}/ws"
 
 
+@pytest.fixture(autouse=True)
+def isolated_agent_config(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never read or write the real ~/.claude.json, ~/.claude/CLAUDE.md, ~/.codex, or the
+    login service: point them at an empty folder and a runner that does nothing."""
+    home = tmp_path_factory.mktemp("agent-home")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(home / "codex"))
+    monkeypatch.setenv("APPDATA", str(home / "appdata"))  # Claude Desktop's config on Windows
+    monkeypatch.setattr("homebase.service.run", lambda argv: (1, "not installed (test)"))
+
+
 def make_client(tmp_path: Path, *, demo: bool) -> TestClient:
     config = load_config(tmp_path, demo=demo)
     app = create_app(config, token=TOKEN, port=PORT, scheduler_loop=False)

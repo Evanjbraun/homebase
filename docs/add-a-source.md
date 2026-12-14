@@ -45,7 +45,7 @@ complete = true                   # the tool returns ALL current items: missing 
 - Results are read from the tool's structured output when it has one, otherwise from its text parsed as JSON. Plain-text output becomes one item per text block.
 - With `complete = true`, items that stop appearing (closed tickets) leave the screen on the next sync, and they come back if they reappear.
 
-Restart Homebase. The source shows on **Connectors** as `mcp:jira`, with honest health: unknown server, missing command, tool errors, and timeouts each show their exact message. Each source has its own **Send content to AI** toggle.
+Homebase picks the change up within seconds. The source shows on **Connectors** (under Advanced) as `mcp:jira`, with honest health: unknown server, missing command, tool errors, and timeouts each show their exact message. Each source has its own **Send content to AI** toggle.
 
 ## 3. Need logic? Use a mapper
 

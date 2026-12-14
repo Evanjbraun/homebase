@@ -23,6 +23,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from ..mcp_config import refs, resolve
 from .base import ConnectorError, ConnectorHealth, FetchResult, RawItem
 
 CALL_TIMEOUT_S = 60
@@ -227,7 +228,13 @@ class McpConnector:
                     "error", f"server {self.cfg.server!r} not found in {self.data_dir / 'mcp.json'}"
                 )
             )
-        return server
+        resolved, missing = resolve({self.cfg.server: server})  # ${VAR}: env, then keyring
+        if missing:
+            unset = refs(missing[self.cfg.server])
+            raise ConnectorError(
+                ConnectorHealth("error", f"server {self.cfg.server!r} needs {unset}")
+            )
+        return resolved[self.cfg.server]
 
     async def health(self) -> ConnectorHealth:
         try:

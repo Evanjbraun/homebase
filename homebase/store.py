@@ -115,6 +115,15 @@ def ensure_connector(conn: sqlite3.Connection, connector_id: str, *, enabled: bo
     )
 
 
+def set_connector_enabled(conn: sqlite3.Connection, connector_id: str, enabled: bool) -> None:
+    """Turn a connector (or collector source) on or off, registering it if it's new."""
+    conn.execute(
+        "INSERT INTO connectors (id, enabled) VALUES (?, ?)"
+        " ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled",
+        (connector_id, int(enabled)),
+    )
+
+
 def connector_enabled(conn: sqlite3.Connection, connector_id: str) -> bool:
     row = conn.execute("SELECT enabled FROM connectors WHERE id = ?", (connector_id,)).fetchone()
     return bool(row and row["enabled"])

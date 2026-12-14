@@ -12,6 +12,6 @@ export function render(state) {
   return cardShell({
     id, title: "Company Announcements", count: items.length,
     updated: syncLabel(state.connectors, withCollector(state.connectors, SOURCES, ["announcement"])),
-    body: items.length ? itemList(items) : emptyState("No announcements.", "Configure announcement channels, senders, or RSS feeds."),
+    body: items.length ? itemList(items) : emptyState("No announcements.", "Announcement channels come from Slack (Claude connectors) or RSS feeds (Advanced)."),
   });
 }

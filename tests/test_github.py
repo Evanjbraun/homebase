@@ -244,7 +244,7 @@ def test_gh_transport_uses_stdin_body(tmp_path: Path) -> None:
     data = asyncio.run(t.graphql("query { viewer { login } }", {"n": 3}))
     assert data["data"]["viewer"]["login"] == "me-dev"
     rec = json.loads((tmp_path / "gh_argv.json").read_text())
-    assert rec["argv"] == ["api", "graphql", "--input", "-"]
+    assert rec["argv"] == ["api", "--hostname", "github.com", "graphql", "--input", "-"]
     assert json.loads(rec["stdin"])["variables"] == {"n": 3}
 
 
@@ -253,3 +253,56 @@ def test_gh_transport_maps_http_errors(tmp_path: Path) -> None:
     with pytest.raises(ConnectorError) as ei:
         asyncio.run(t.graphql("q", {}))
     assert ei.value.health.state == "needs_auth"
+
+
+# ---------- GitHub Enterprise hosts ----------
+
+
+def test_hosts_api_urls_and_secrets() -> None:
+    from homebase.connectors.github import api_urls, normalize_host, pat_secret
+
+    assert normalize_host("https://GHE.corp.com/") == "ghe.corp.com"
+    assert normalize_host(None) == "github.com" and normalize_host("") == "github.com"
+    with pytest.raises(ValueError):
+        normalize_host("ghe.corp.com/path")
+    assert api_urls("github.com") == ("https://api.github.com", "https://api.github.com/graphql")
+    assert api_urls("ghe.corp.com") == (
+        "https://ghe.corp.com/api/v3",
+        "https://ghe.corp.com/api/graphql",
+    )
+    assert api_urls("acme.ghe.com") == (
+        "https://api.acme.ghe.com",
+        "https://api.acme.ghe.com/graphql",
+    )
+    assert pat_secret("github.com") == "github_pat"
+    assert pat_secret("ghe.corp.com") == "github_pat:ghe.corp.com"
+
+
+def test_enterprise_links_only_from_the_configured_host() -> None:
+    api = "https://ghe.corp.com/api/v3/repos/o/r/pulls/3"
+    assert api_to_html_url(api, None, "ghe.corp.com") == "https://ghe.corp.com/o/r/pull/3"
+    cloud = "https://api.acme.ghe.com/repos/o/r/issues/9"
+    assert api_to_html_url(cloud, None, "acme.ghe.com") == "https://acme.ghe.com/o/r/issues/9"
+    assert api_to_html_url(api, "fallback", "github.com") == "fallback"  # other host: refused
+
+
+def test_http_transport_targets_the_enterprise_api() -> None:
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        return httpx.Response(200, json=graphql_fixture())
+
+    client = httpx.AsyncClient(
+        base_url="https://ghe.corp.com/api/v3", transport=httpx.MockTransport(handler)
+    )
+    t = HttpTransport("t0k3n", client=client, host="ghe.corp.com")
+    asyncio.run(t.graphql("q", {}))
+    assert seen == ["https://ghe.corp.com/api/graphql"]  # not /api/v3/graphql
+
+
+def test_gh_transport_passes_the_host(tmp_path: Path) -> None:
+    t = GhCliTransport(_gh_stub(tmp_path, "ok"), host="ghe.corp.com")
+    asyncio.run(t.rest("notifications"))
+    rec = json.loads((tmp_path / "gh_argv.json").read_text())
+    assert rec["argv"] == ["api", "--hostname", "ghe.corp.com", "notifications"]

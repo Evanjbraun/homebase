@@ -176,13 +176,19 @@ class FakeProvider:
         mcp_config: str | None = None,
         max_usd: float | None = None,
         effort: str | None = None,
+        env: dict[str, str] | None = None,
+        mcp_servers: dict[str, dict[str, Any]] | None = None,
     ) -> AgentRun:
         self.calls += 1
         self.agent_requests.append(
             {
                 "prompt": prompt,
+                "system": system,
+                "schema": schema,
                 "allowed_tools": list(allowed_tools),
                 "mcp_config": mcp_config,
+                "mcp_servers": mcp_servers,
+                "env": env,
                 "model": model,
                 "effort": effort,
             }

@@ -39,7 +39,7 @@ export function render(state) {
       meta: `${item.needs_reply ? "Needs reply" : ["p0", "p1"].includes(item.priority) ? "Needs attention" : item.email?.reason || "Inbox"} · ${timeAgo(item.received_at)}`,
     }))) : emptyState(view === "important" ? "No important emails waiting." : "Your inbox is clear.",
       all.length && view === "important" ? "Check All inbox for other recent email."
-        : "Connect Gmail or Outlook to see recent inbox email here."),
+        : "Turn on Gmail or Outlook under Claude connectors to see recent inbox email here."),
     h("a", { class: "email-connect", href: "#/connectors" }, "Manage email accounts"));
   return cardShell({ id, title: "Email", count: items.length,
     updated: syncLabel(state.connectors, connectorIds), body,

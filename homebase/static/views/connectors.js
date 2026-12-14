@@ -1,8 +1,9 @@
-// Connectors: honest health, enable/disable, per-connector AI permission, auth setup.
+// Connectors: your Claude connectors first (on/off switches; the default, no app
+// registrations), custom sources, then the built-in API connectors under Advanced.
 
 import { api } from "../api.js";
-import { emptyState } from "../cards/card.js";
-import { h, mount, timeAgo } from "../dom.js";
+import { h, mount, setStatus, timeAgo } from "../dom.js";
+import * as cc from "./claude-connectors.js";
 
 const META = {
   gmail: {
@@ -13,7 +14,7 @@ const META = {
   github: {
     name: "GitHub",
     what: "Review requests, your PRs with failing checks, assigned PRs, @mentions, and unread notifications. Read-only: Homebase never writes to GitHub.",
-    auth: "Uses the gh CLI if you're logged in (run `gh auth login`). Otherwise, add a personal access token with read access to repos and notifications. It's stored in your OS keyring, never in Homebase's database.",
+    auth: "Uses the gh CLI if you're logged in (run `gh auth login`, or `gh auth login -h <host>` for GitHub Enterprise). Otherwise, add a personal access token for this host with read access to repos and notifications. It's stored in your OS keyring, never in Homebase's database.",
     token: "GitHub personal access token",
   },
   slack: {
@@ -66,28 +67,90 @@ function tokenForm(c, label) {
     status);
 }
 
-// A source the agent collector reads with the user's own MCP tools (agent:<name>).
-function collectorCard(c) {
-  const cfg = c.collector || {};
-  const name = c.id.slice(6);
-  const window = cfg.window === "upcoming" ? "Each run reads the next 24 hours."
-    : "Each run reads only what's new since its last successful run, never more than 24 hours back.";
-  return h("section", { class: "panel connector" },
-    h("header", { class: "connector-head" },
-      h("h2", {}, `${name} (agent)`), healthBadge(c),
-      h("span", { class: "updated" }, c.last_sync_at ? `collected ${timeAgo(c.last_sync_at)}` : "never collected")),
-    h("p", { class: "hint" }, `Read by the agent collector with read-only tools. ${window}`),
-    (cfg.servers || []).length ? h("p", { class: "hint" }, `Servers (read tools only): ${cfg.servers.join(", ")}`) : null,
-    (cfg.tools || []).length ? h("p", { class: "hint" }, `Tools: ${cfg.tools.join(", ")}`) : null,
-    c.health_msg ? h("p", { class: c.health === "ok" ? "hint" : "err" }, c.health_msg) : null,
-    h("div", { class: "connector-controls" },
-      h("label", { class: "field check" },
-        h("input", { type: "checkbox", checked: c.enabled, onchange: (e) => api("PATCH", `/api/connectors/${c.id}`, { enabled: e.target.checked }) }), " Enabled"),
-      c.enabled ? h("button", { class: "btn", type: "button", onclick: () => api("POST", "/api/jobs/collect/run") }, "Collect now") : null));
+// ---- Claude connectors (the default way in) and custom sources ----
+
+let collector = null; // GET /api/collector, refreshed on every render
+let advancedOpen = false;
+
+const reload = () => api("GET", "/api/collector").then((v) => { collector = v; });
+
+function claudePanel(view) {
+  const next = view.next_run_at ? `next read ${timeAgo(view.next_run_at)}` : "nothing turned on yet";
+  return h("section", { class: "panel cpanel" },
+    h("header", { class: "cpanel-head" },
+      h("div", {},
+        h("h2", {}, "Claude connectors"),
+        h("p", { class: "hint" }, `Through your claude login · every ${view.every_minutes} minutes · ${view.enabled ? next : "reading is off"}`)),
+      h("div", { class: "cpanel-actions" },
+        cc.toggleSwitch({ checked: view.enabled, label: "Reading on", text: "Reading",
+          title: "Pause or resume reading every connector",
+          onchange: async (e) => { await api("PUT", "/api/collector", { enabled: e.target.checked }); await reload(); cc.rerender(); } }),
+        view.servers.length ? cc.scanButton(reload) : null)),
+    h("p", { class: "hint cpanel-intro" }, "Turn one on and Homebase reads what's new in it with read-only tools. No app registrations or tokens."),
+    cc.scanNote(),
+    view.config_error ? h("p", { class: "err" }, view.config_error) : null,
+    cc.serverList(view, reload),
+    cc.hiddenNote(view));
 }
 
-function connectorCard(c) {
-  if (c.collector) return collectorCard(c);
+function customPanel(view) {
+  const single = new Set(view.servers.filter((s) => s.source).map((s) => s.source));
+  const custom = view.sources.filter((s) => !single.has(s.name));
+  const adding = cc.ui.editing?.isNew;
+  return h("section", { class: "panel cpanel" },
+    h("header", { class: "cpanel-head" },
+      h("div", {}, h("h2", {}, "Custom sources"),
+        h("p", { class: "hint" }, "Read several connectors together, pin exact tools, or keep sources in config.toml by hand.")),
+      h("div", { class: "cpanel-actions" },
+        adding ? null : h("button", { class: "btn", type: "button", onclick: () => { cc.ui.editing = cc.newDraft(); cc.rerender(); } }, "Add custom source"))),
+    view.broken.map((b) => h("p", { class: "err" }, `${b.id.replace(/^agent:/, "")}: ${b.message}`)),
+    custom.length ? h("ul", { class: "server-list" }, custom.map((src) => customRow(view, src))) : null,
+    !custom.length && !adding ? h("p", { class: "hint" }, "None yet.") : null,
+    adding ? h("div", { class: "editor-wrap" }, cc.sourceEditor(view, cc.ui.editing)) : null);
+}
+
+function customRow(view, src) {
+  const result = cc.ui.results.get(src.name);
+  const editing = cc.ui.editing && !cc.ui.editing.isNew && cc.ui.editing.key === src.name;
+  const fromConfig = src.origin === "config";
+  return h("li", { class: `server-row${src.enabled ? " is-on" : ""}` },
+    cc.toggleSwitch({ checked: src.enabled, label: `Read ${src.name}`,
+      title: src.enabled ? "Pause this source" : "Turn this source on",
+      onchange: async (e) => { await api("PATCH", `/api/connectors/${src.id}`, { enabled: e.target.checked }); await reload(); cc.rerender(); } }),
+    h("div", { class: "server-main" },
+      h("div", { class: "server-title" }, h("strong", {}, src.name),
+        fromConfig ? h("span", { class: "pill pill-muted", title: "Edit it in config.toml" }, "config.toml") : null,
+        src.health && src.health !== "unknown" ? healthBadge({ enabled: src.enabled, health: src.health }) : null),
+      h("p", { class: "hint" }, [src.servers.join(", "), src.tools.length ? `${src.tools.length} exact tool(s)` : null, src.kinds.join(", ")].filter(Boolean).join(" · ")),
+      h("p", { class: "hint" }, `Looks for: ${src.look_for}`),
+      src.health_msg && src.health !== "ok" ? h("p", { class: "err" }, src.health_msg) : null,
+      cc.resultLine(result),
+      editing ? cc.sourceEditor(view, cc.ui.editing) : null),
+    h("div", { class: "server-actions" },
+      src.enabled ? h("button", { class: "btn", type: "button", onclick: () => cc.testSource(src.name) }, "Test now") : null,
+      !fromConfig && !editing ? h("button", { class: "btn", type: "button", onclick: () => { cc.ui.editing = cc.draftFor(src, src.name); cc.rerender(); } }, "Edit") : null,
+      !fromConfig ? h("button", { class: "btn", type: "button", onclick: async () => {
+        if (!confirm(`Remove the source "${src.name}"? Items it already collected stay.`)) return;
+        try { await api("DELETE", `/api/collector/sources/${encodeURIComponent(src.name)}`); }
+        catch (err) { cc.ui.results.set(src.name, { text: err.message, bad: true }); }
+        await reload(); cc.rerender();
+      } }, "Delete") : null));
+}
+
+function githubHost(c) {
+  const out = h("span", { class: "form-status", role: "status" });
+  const host = h("input", { class: "input grow", value: c.github?.host || "github.com", "aria-label": "GitHub host",
+    placeholder: "github.com or your Enterprise host", spellcheck: "false" });
+  return h("form", { class: "add-task", onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      await api("PUT", "/api/connectors/github/host", { host: host.value.trim() });
+      setStatus(out, "Saved.");
+    } catch (err) { setStatus(out, err.message, true); }
+  } }, h("span", { class: "field-label" }, "Host"), host, h("button", { class: "btn", type: "submit" }, "Save host"), out);
+}
+
+function connectorCard(c, state) {
   const meta = META[c.id] || (c.id.startsWith("mcp:")
     ? { name: `${c.id.slice(4)} (MCP)`, what: "A config-driven MCP source: one tool call per sync, results mapped to items. See docs/add-a-source.md.", auth: null }
     : { name: c.id, what: "", auth: null });
@@ -106,6 +169,7 @@ function connectorCard(c) {
         h("input", { type: "checkbox", checked: c.ai_allowed !== false, onchange: toggle("ai_allowed") }), " Send content to AI"),
       h("button", { class: "btn", type: "button", onclick: () => api("POST", `/api/connectors/${c.id}/check`) }, "Check connection"),
       c.enabled ? h("button", { class: "btn", type: "button", onclick: () => api("POST", `/api/jobs/sync:${c.id}/run`) }, "Sync now") : null),
+    c.id === "github" && !state.demo ? githubHost(c) : null,
     c.id === "gmail" && c.gmail ? gmailPanel(c, meta)
     : c.id === "msgraph" && c.graph ? graphPanel(c, meta)
     : showAuth || (meta.token && c.has_token)
@@ -206,20 +270,38 @@ function graphPanel(c, meta) {
 }
 
 export function render(root, state) {
-  const list = h("div", {}, state.connectors.length
-    ? state.connectors.map((c) => connectorCard({ ...c, ai_allowed: state.settings[`connectors.${c.id}.ai_allowed`] }))
-    : h("div", { class: "panel" }, emptyState("No connectors registered.")));
-  mount(root, 
-    h("div", { class: "topbar" }, h("h1", {}, "Connectors")),
-    h("p", { class: "hint page-note" },
-      "Data is fetched with plain APIs, with no AI involved. Connecting work accounts may be subject to your employer's policies."),
+  const builtins = state.connectors.filter((c) => !c.collector);
+  const cards = (extra = {}) => builtins.map((c) => connectorCard({
+    ...c, ai_allowed: state.settings[`connectors.${c.id}.ai_allowed`],
+    has_token: extra[c.id]?.has_token, graph: extra[c.id]?.graph, gmail: extra[c.id]?.gmail, github: extra[c.id]?.github,
+  }, state));
+  const list = h("div", { class: "builtin-list" }, cards());
+  const top = h("div", {});
+  const paint = () => {
+    top.replaceChildren();
+    mount(top, collector ? [claudePanel(collector), customPanel(collector)] : h("p", { class: "hint" }, "Loading your connectors…"));
+  };
+  if (state.demo) {
+    mount(root,
+      h("div", { class: "topbar" }, h("h1", {}, "Connectors")),
+      h("p", { class: "hint page-note" }, "Demo mode: fake data from the demo connector. In real mode, this page lists your Claude connectors with on/off switches."),
+      list);
+    return;
+  }
+  paint();
+  const advanced = h("details", { class: "panel advanced", open: advancedOpen, ontoggle: (e) => { advancedOpen = e.target.open; } },
+    h("summary", {}, h("span", { class: "advanced-title" }, "Advanced: built-in connectors"), h("span", { class: "hint" }, "optional")),
+    h("p", { class: "hint advanced-intro" }, "Direct API connectors that need their own app registration or token. Use one if a tool isn't connected to Claude, or to sync without any AI. Connecting work accounts may be subject to your employer's policies."),
     list);
-  // has_token and Graph sign-in details aren't part of live state; fetch them per render.
-  api("GET", "/api/connectors").then((rows) => {
+  mount(root,
+    h("div", { class: "topbar" }, h("h1", {}, "Connectors")),
+    state.setup?.config_error ? h("p", { class: "err page-note" }, state.setup.config_error) : null,
+    top, advanced);
+  // Token, sign-in, host, and collector details aren't part of live state; fetch them per render.
+  Promise.all([api("GET", "/api/connectors"), api("GET", "/api/collector")]).then(([rows, view]) => {
+    collector = view;
+    paint();
     const extra = Object.fromEntries(rows.map((r) => [r.id, r]));
-    list.replaceChildren(...state.connectors.map((c) => connectorCard({
-      ...c, ai_allowed: state.settings[`connectors.${c.id}.ai_allowed`],
-      has_token: extra[c.id]?.has_token, graph: extra[c.id]?.graph, gmail: extra[c.id]?.gmail,
-    })));
+    list.replaceChildren(...cards(extra));
   }).catch(() => {});
 }

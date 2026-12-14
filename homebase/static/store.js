@@ -23,6 +23,8 @@ export const state = {
   spend: null,
   analytics: null,
   news: null,
+  setup: { needed: false, config_error: null },
+  runMode: "terminal",
   toasts: [],
 };
 
@@ -55,6 +57,8 @@ export function applySnapshot(p) {
     spend: p.spend,
     analytics: p.analytics,
     news: p.news || null,
+    setup: p.setup || { needed: false, config_error: null },
+    runMode: p.run_mode || "terminal",
   });
   emit();
 }
@@ -90,6 +94,9 @@ export function applyEvent(msg) {
       break;
     case "news.updated":
       state.news = p;
+      break;
+    case "setup.updated":
+      state.setup = p;
       break;
     case "agents.updated":
       state.agents = p;

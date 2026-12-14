@@ -88,6 +88,7 @@ class AgentRun:
     calls: list[ToolCall] = field(default_factory=list)
     available_tools: list[str] | None = None  # tool names the CLI loaded, if it said
     mcp_servers: dict[str, str] = field(default_factory=dict)  # server -> status
+    mcp_errors: list[str] = field(default_factory=list)  # config entries the CLI skipped
 
 
 class ProviderError(Exception):
@@ -139,4 +140,6 @@ class AgentProvider(Protocol):
         mcp_config: str | None = None,
         max_usd: float | None = None,
         effort: str | None = None,
+        env: dict[str, str] | None = None,
+        mcp_servers: dict[str, dict[str, Any]] | None = None,
     ) -> AgentRun: ...

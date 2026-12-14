@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,23 +19,38 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, store, tasks
+from . import __version__, accounts, agent_brief, mcp_config, service, store, tasks
+from . import setup as setup_logic
 from .agents import console_io, focus
 from .agents.pty_session import TerminalManager, cleanup_orphans
 from .agents.service import AgentService
+from .analytics.collector import record_usage
 from .analytics.report import batch_fill_rate, events_csv, report
 from .analytics.rollup import local_date
 from .analytics.service import AnalyticsService
 from .brain.digest import latest_digest
 from .brain.providers.base import Provider
-from .brain.providers.claude_cli import ClaudeCLI
+from .brain.providers.claude_cli import ClaudeCLI, clean_stale_run_dirs
 from .brain.providers.codex_cli import CodexCLI
 from .brain.providers.fake import FakeProvider
+from .brain.schemas import ITEM_KINDS
 from .collector import PREFIX as COLLECTOR_PREFIX
-from .collector import load_collector_config, register_sources
+from .collector import (
+    TOOLS_CACHE,
+    CollectorConfig,
+    delete_db_source,
+    effective_config,
+    import_tool_cache,
+    list_servers,
+    mark_stale,
+    pretty_server,
+    register_sources,
+    save_source,
+    tool_counts,
+)
 from .connectors.base import Connector, ConnectorError, ConnectorHealth, FetchResult
 from .connectors.demo import DemoConnector
-from .connectors.github import PAT_SECRET, GitHubConnector
+from .connectors.github import PAT_SECRET, GitHubConnector, normalize_host
 from .connectors.gmail import CLIENT_SECRET as GMAIL_CLIENT_SECRET
 from .connectors.gmail import GmailAuth, GmailConnector
 from .connectors.mcp_generic import McpConnector, McpSourceConfig
@@ -44,12 +61,14 @@ from .connectors.slack import SlackConnector
 from .db import open_db, utcnow
 from .keystore import delete_secret, get_secret, set_secret
 from .news import Fetcher, NewsService
+from .scan import scan as run_scan
 from .scheduler import Scheduler
 from .security import TOKEN_HEADER, host_ok, origin_ok, token_ok
 from .settings import (
     SOURCE_TO_CONNECTOR,
     Config,
     RuntimeSettings,
+    default_data_dir,
     load_profile,
 )
 from .ws import Hub
@@ -57,6 +76,9 @@ from .ws import Hub
 log = logging.getLogger("homebase.server")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+WATCH_INTERVAL_S = 2.0
+CONFIG_FILE = "config.toml"
+BRIEF_EVERY = timedelta(hours=24)
 DEMO_TRIAGE_MAX_BATCHES = 10
 DEFAULT_SLACK_ANNOUNCE = ["#announcements"]
 # Connectors that authenticate with a token the user pastes in (stored in the OS keyring).
@@ -86,13 +108,18 @@ def build_connectors(config: Config) -> list[Connector]:
     gh, slack, ms = cfg.get("github", {}), cfg.get("slack", {}), cfg.get("msgraph", {})
     rss = cfg.get("rss", {}) if isinstance(cfg.get("rss"), dict) else {}
     gmail = cfg.get("gmail", {})
+    try:
+        github: Connector = GitHubConnector(
+            use_gh_cli=gh.get("use_gh_cli", True),
+            include_notifications=gh.get("notifications", True),
+            host=normalize_host(gh.get("host")),
+        )
+    except ValueError as exc:
+        github = BrokenConnector("github", f"[connectors.github] host: {exc}")
     return [
         *mcp_connectors(config, cfg.get("mcp", [])),
         RssConnector(feeds_from_config(rss), enabled=bool(rss.get("enabled", False))),
-        GitHubConnector(
-            use_gh_cli=gh.get("use_gh_cli", True),
-            include_notifications=gh.get("notifications", True),
-        ),
+        github,
         GmailConnector(GmailAuth(gmail.get("client_id", ""))),
         SlackConnector(
             announcement_channels=slack.get("announcement_channels", DEFAULT_SLACK_ANNOUNCE)
@@ -173,9 +200,74 @@ class TokenBody(BaseModel):
     token: str = Field(min_length=10, max_length=400)
 
 
+class SourceBody(BaseModel):
+    servers: list[str] = Field(default_factory=list, max_length=20)
+    tools: list[str] = Field(default_factory=list, max_length=100)
+    kinds: list[str] = Field(default_factory=list, max_length=len(ITEM_KINDS))
+    window: str = Field(default="new", pattern="^(new|upcoming)$")
+    look_for: str = Field(min_length=1, max_length=1000)
+
+
+class CollectorPatch(BaseModel):
+    enabled: bool | None = None
+
+
+class ServerToggle(BaseModel):
+    on: bool
+
+
+class NotesBody(BaseModel):
+    notes: str = Field(max_length=4000)
+
+
+class LinksBody(BaseModel):
+    claude: bool | None = None
+    codex: bool | None = None
+
+
+class ImportBody(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=50)
+    mode: str = Field(default="keyring", pattern="^(keyring|env)$")
+
+
+class HostBody(BaseModel):
+    host: str = Field(min_length=1, max_length=255)
+
+
 class GmailAppBody(BaseModel):
     client_id: str = Field(min_length=1, max_length=300)
     client_secret: str | None = Field(default=None, min_length=1, max_length=300)
+
+
+@dataclass
+class Live:
+    """What a config reload swaps in."""
+
+    collector: CollectorConfig
+    config_error: str | None = None
+    config_stamp: tuple[int, int] | None = None  # config.toml as last read
+    mcp_stamp: tuple[int, int] | None = None  # mcp.json as last seen
+    brief_at: datetime | None = None
+    brief_error: str | None = None
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _connector_section(raw_connectors: dict[str, Any], cid: str) -> Any:
+    if cid.startswith("mcp:"):
+        entries = raw_connectors.get("mcp")
+        name = cid[4:]
+        return next(
+            (e for e in entries or [] if isinstance(e, dict) and str(e.get("name")) == name),
+            entries if not isinstance(entries, list) else None,
+        )
+    return raw_connectors.get(cid)
 
 
 def build_providers() -> dict[str, Provider]:
@@ -192,39 +284,69 @@ def create_app(
     scheduler_loop: bool = True,
     terminal_manager: TerminalManager | None = None,
     news_fetcher: Fetcher | None = None,
+    run_mode: str = "terminal",  # terminal | service (started at login)
 ) -> FastAPI:
     conn = open_db(config.db_path)
+    if not config.demo:
+        import_tool_cache(conn, config.data_dir / TOOLS_CACHE)  # before 0.2: a JSON file
     connectors = connectors if connectors is not None else build_connectors(config)
     for c in connectors:
         default = getattr(c, "default_enabled", None)
         if default is None or config.demo:
             default = connector_enabled_default(config, c.id)
         store.ensure_connector(conn, c.id, enabled=bool(default))
-    collector = load_collector_config({} if config.demo else config.raw)
-    register_sources(conn, collector)
     settings = RuntimeSettings(conn, config)
 
+    def current_collector() -> CollectorConfig:
+        if config.demo:
+            return effective_config({}, None)
+        return effective_config(config.raw, conn, settings.get("collector.enabled"))
+
+    collector = current_collector()
+    register_sources(conn, collector)
+    config_path = config.data_dir / CONFIG_FILE
+    mcp_path = config.data_dir / mcp_config.FILE
+    live = Live(collector, config_stamp=_stamp(config_path), mcp_stamp=_stamp(mcp_path))
+
     def graph_auth() -> MsalAuth | None:
-        c = next((c for c in connectors if isinstance(c, MsGraphConnector)), None)
+        c = next((c for c in scheduler_connectors() if isinstance(c, MsGraphConnector)), None)
         return c.auth if c is not None and isinstance(c.auth, MsalAuth) else None
 
-    if (auth := graph_auth()) is not None:  # UI-set app registration overrides config
-        auth.client_id = settings.get("connectors.msgraph.client_id") or auth.client_id
-        auth.tenant = settings.get("connectors.msgraph.tenant") or auth.tenant
-        saved_email_only = settings.get("connectors.msgraph.email_only")
-        if saved_email_only is not None:
-            auth.scopes = MAIL_SCOPES if saved_email_only else SCOPES
-            for c in connectors:
-                if isinstance(c, MsGraphConnector):
-                    c.email_only = bool(saved_email_only)
-
     def gmail_auth() -> GmailAuth | None:
-        c = next((c for c in connectors if isinstance(c, GmailConnector)), None)
+        c = next((c for c in scheduler_connectors() if isinstance(c, GmailConnector)), None)
         return c.auth if c is not None and isinstance(c.auth, GmailAuth) else None
 
-    if (google := gmail_auth()) is not None:
-        google.client_id = settings.get("connectors.gmail.client_id") or google.client_id
+    def scheduler_connectors() -> list[Connector]:
+        return list(scheduler.connectors.values())
+
+    def apply_auth_overrides() -> None:
+        """Sign-in apps saved from the UI override config.toml."""
+        if (auth := graph_auth()) is not None:
+            auth.client_id = settings.get("connectors.msgraph.client_id") or auth.client_id
+            auth.tenant = settings.get("connectors.msgraph.tenant") or auth.tenant
+            saved_email_only = settings.get("connectors.msgraph.email_only")
+            if saved_email_only is not None:
+                auth.scopes = MAIL_SCOPES if saved_email_only else SCOPES
+                for c in scheduler_connectors():
+                    if isinstance(c, MsGraphConnector):
+                        c.email_only = bool(saved_email_only)
+        if (google := gmail_auth()) is not None:
+            google.client_id = settings.get("connectors.gmail.client_id") or google.client_id
+        saved_host = settings.get("connectors.github.host")
+        for c in scheduler_connectors():
+            if isinstance(c, GitHubConnector) and saved_host:
+                c.host = saved_host  # set in Setup or on the GitHub card
+
     providers = providers or build_providers()
+
+    def setup_state() -> dict[str, Any]:
+        configured = bool(live.collector.sources) or any(
+            r["enabled"] for r in store.list_connectors(conn)
+        )
+        return {
+            "needed": not config.demo and not configured and not settings.get("setup.done"),
+            "config_error": live.config_error,
+        }
 
     def snapshot() -> dict[str, Any]:
         return {
@@ -250,6 +372,8 @@ def create_app(
             "spend": analytics.spend(),
             "analytics": analytics.public(),
             "news": news.public(),
+            "setup": setup_state(),
+            "run_mode": run_mode,
         }
 
     hub = Hub(snapshot)
@@ -287,7 +411,111 @@ def create_app(
         news=news,
         collector=collector,
     )
+    apply_auth_overrides()
     scheduler.seed_jobs()
+
+    # ---------- config reload: edit config.toml or mcp.json, no restart ----------
+
+    async def reload_config() -> dict[str, Any]:
+        """Re-read config.toml and apply it: collector sources (new or changed ones run
+        right away), connector settings, and everything read live from config. A file that
+        doesn't parse leaves the running config alone and shows the error."""
+        live.config_stamp = _stamp(config_path)
+        if config.demo:
+            return setup_state()
+        try:
+            new_raw = (
+                tomllib.loads(config_path.read_text(encoding="utf-8"))
+                if config_path.exists()
+                else {}
+            )
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            live.config_error = f"config.toml wasn't applied: {exc}"
+            await hub.broadcast("setup.updated", setup_state())
+            return setup_state()
+        live.config_error = None
+        old_raw = dict(config.raw)
+        config.raw.clear()
+        config.raw.update(new_raw)
+        old_cc = old_raw.get("connectors") or {}
+        new_cc = new_raw.get("connectors") or {}
+        if old_cc != new_cc:
+            current = scheduler.connectors
+            merged: list[Connector] = []
+            for c in build_connectors(config):
+                old_sec, new_sec = (
+                    _connector_section(old_cc, c.id),
+                    _connector_section(new_cc, c.id),
+                )
+                prev = current.get(c.id)
+                if prev is not None and old_sec == new_sec:
+                    merged.append(prev)  # unchanged: keep it (and any sign-in in progress)
+                    continue
+                merged.append(c)
+                store.ensure_connector(conn, c.id, enabled=connector_enabled_default(config, c.id))
+                was = (old_sec or {}).get("enabled") if isinstance(old_sec, dict) else None
+                now_on = (new_sec or {}).get("enabled") if isinstance(new_sec, dict) else None
+                if now_on is not None and now_on != was:  # `enabled` edited in config.toml
+                    store.set_connector_enabled(conn, c.id, bool(now_on))
+            scheduler.set_connectors(merged)
+            apply_auth_overrides()
+        await apply_collector()
+        await hub.broadcast("settings.updated", settings.all())
+        return setup_state()
+
+    async def apply_collector() -> None:
+        """Recompute the collector from config.toml + the database and apply it. Sources
+        that are new or changed run right away."""
+        new_c = current_collector()
+        register_sources(conn, new_c)
+        live.collector = new_c
+        scheduler.set_collector(new_c)
+        await hub.broadcast("connectors.updated", store.list_connectors(conn))
+        await hub.broadcast("jobs.updated", {"jobs": scheduler.list_jobs(), "runs": []})
+        await hub.broadcast("setup.updated", setup_state())
+
+    async def mcp_changed() -> None:
+        """mcp.json changed: the next run looks at the tools again."""
+        live.mcp_stamp = _stamp(mcp_path)
+        mark_stale(conn)
+        scheduler.collect_soon()
+
+    def refresh_brief() -> None:
+        """Rewrite agents.md (it only changes on disk when its content does)."""
+        live.brief_at = datetime.now(UTC)
+        if config.demo:
+            return
+        try:
+            agent_brief.refresh(conn, config, settings)
+            live.brief_error = None
+        except agent_brief.BriefError as exc:
+            live.brief_error = str(exc)
+        except OSError as exc:
+            live.brief_error = f"couldn't write {agent_brief.FILE}: {exc}"
+
+    def db_version() -> int:
+        return int(conn.execute("PRAGMA data_version").fetchone()[0])
+
+    async def watch_files() -> None:
+        """Pick up changes made outside this page: config.toml, mcp.json, and the database
+        (`homebase setup` in a terminal). Refresh the agent brief daily."""
+        version = db_version()
+        while True:
+            await asyncio.sleep(WATCH_INTERVAL_S)
+            try:
+                if _stamp(config_path) != live.config_stamp:
+                    await reload_config()
+                if _stamp(mcp_path) != live.mcp_stamp:
+                    await mcp_changed()
+                if (v := db_version()) != version:  # another process committed
+                    version = v
+                    apply_auth_overrides()
+                    await apply_collector()
+                    await hub.broadcast("settings.updated", settings.all())
+                if live.brief_at is None or datetime.now(UTC) - live.brief_at > BRIEF_EVERY:
+                    refresh_brief()
+            except Exception:  # never let a bad edit stop the watcher
+                log.exception("config reload failed")
 
     async def demo_warmup() -> None:
         """Populate the demo Home: sync, triage everything, write a Brief."""
@@ -311,12 +539,21 @@ def create_app(
             if killed:
                 log.warning("killed %d orphaned managed session(s): %s", len(killed), killed)
         agent_service.start_status_tick()
+        watcher: asyncio.Task[None] | None = None
+        if not config.demo:
+            await asyncio.to_thread(clean_stale_run_dirs)
         if scheduler_loop:
             scheduler.start()
             if agents_enabled:
                 agent_service.start()
             analytics.start()
+            if not config.demo:
+                watcher = asyncio.create_task(watch_files())
         yield
+        if watcher is not None:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
         await terminals.shutdown()
         await analytics.stop()
         await agent_service.stop()
@@ -671,6 +908,12 @@ def create_app(
 
     # ---------- connectors ----------
 
+    def token_secret(connector_id: str) -> str | None:
+        c = scheduler.connectors.get(connector_id)
+        if isinstance(c, GitHubConnector):
+            return c.pat_secret  # per host
+        return TOKEN_SECRETS.get(connector_id)
+
     def _connector(connector_id: str) -> Connector:
         c = scheduler.connectors.get(connector_id)
         if c is None:
@@ -695,8 +938,12 @@ def create_app(
                     "account": google.account_name(),
                     "has_client_secret": bool(get_secret(GMAIL_CLIENT_SECRET)),
                 }
-            secret = TOKEN_SECRETS.get(r["id"])
+            secret = token_secret(r["id"])
             r["has_token"] = secret is not None and get_secret(secret) is not None
+            if r["id"] == "github" and isinstance(
+                gh := scheduler.connectors.get("github"), GitHubConnector
+            ):
+                r["github"] = {"host": gh.host}
         return rows
 
     async def _publish_connectors() -> list[dict[str, Any]]:
@@ -716,9 +963,7 @@ def create_app(
             settings.set(f"connectors.{c.id}.ai_allowed", body.ai_allowed)
             await hub.broadcast("settings.updated", settings.all())
         if body.enabled is not None:
-            conn.execute(
-                "UPDATE connectors SET enabled = ? WHERE id = ?", (int(body.enabled), c.id)
-            )
+            store.set_connector_enabled(conn, c.id, body.enabled)
             if body.enabled:
                 scheduler.launch(f"sync:{c.id}", "manual")  # sync right away
         return await _publish_connectors()
@@ -728,16 +973,12 @@ def create_app(
     ) -> list[dict[str, Any]]:
         """Collector sources: on/off only. The agent reads them directly, so there is no
         separate "send content to AI" switch."""
-        if collector.source(connector_id) is None:
+        if live.collector.source(connector_id) is None:
             raise HTTPException(404, "collector source not found")
         if body.ai_allowed is not None:
             raise HTTPException(422, "collector sources are read by the AI agent itself")
         if body.enabled is not None:
-            conn.execute(
-                "UPDATE connectors SET enabled = ? WHERE id = ?", (int(body.enabled), connector_id)
-            )
-            if body.enabled:
-                scheduler.launch("collect", "manual")
+            await set_source_on(connector_id, body.enabled)
         return await _publish_connectors()
 
     @app.post("/api/connectors/{connector_id}/check")
@@ -749,7 +990,7 @@ def create_app(
     @app.put("/api/connectors/{connector_id}/token")
     async def put_token(connector_id: str, body: TokenBody) -> list[dict[str, Any]]:
         _connector(connector_id)
-        secret = TOKEN_SECRETS.get(connector_id)
+        secret = token_secret(connector_id)
         if secret is None:
             raise HTTPException(422, "this connector doesn't use a pasted token")
         try:
@@ -761,7 +1002,7 @@ def create_app(
     @app.delete("/api/connectors/{connector_id}/token")
     async def delete_token(connector_id: str) -> list[dict[str, Any]]:
         _connector(connector_id)
-        secret = TOKEN_SECRETS.get(connector_id)
+        secret = token_secret(connector_id)
         if secret is None:
             raise HTTPException(422, "this connector doesn't use a pasted token")
         delete_secret(secret)
@@ -894,6 +1135,327 @@ def create_app(
     async def gmail_logout() -> list[dict[str, Any]]:
         _gmail().sign_out()
         return await check_connector("gmail")
+
+    # ---------- agent collector: Claude connectors, sources, test, scan (SQLite) ----------
+
+    def _no_demo() -> None:
+        if config.demo:
+            raise HTTPException(422, "demo mode uses fake data and saves no setup")
+
+    def server_sources() -> dict[str, str]:
+        """server -> the UI source that reads just that server (its on/off toggle)."""
+        out: dict[str, str] = {}
+        for src in live.collector.sources:
+            if src.origin == "ui" and len(src.servers) == 1 and not src.tools:
+                out.setdefault(src.servers[0], src.name)
+        return out
+
+    def collector_view() -> dict[str, Any]:
+        c = live.collector
+        rows = {r["id"]: r for r in store.list_connectors(conn)}
+        servers = list_servers(conn)
+        toggles = server_sources()
+        visible = {s["name"] for s in servers} | mcp_config.server_names(mcp_path)
+        hidden = [f.public() for f in mcp_config.find_servers() if f.name not in visible]
+        out_servers = []
+        for sv in servers:
+            src_name = toggles.get(sv["name"])
+            row = rows.get(COLLECTOR_PREFIX + src_name) if src_name else None
+            out_servers.append(
+                {
+                    "name": sv["name"],
+                    "label": pretty_server(sv["name"]),
+                    "status": sv["status"],
+                    "origin": sv["origin"],
+                    "note": sv["note"],
+                    "counts": tool_counts(sv["tools"]),
+                    "source": src_name,
+                    "on": bool(row and row["enabled"]),
+                }
+            )
+        sources = []
+        for src in c.sources:
+            row = rows.get(src.id) or {}
+            sources.append(
+                {
+                    **src.public(),
+                    "enabled": bool(row.get("enabled")),
+                    "health": row.get("health"),
+                    "health_msg": row.get("health_msg"),
+                    "last_sync_at": row.get("last_sync_at"),
+                }
+            )
+        collect = scheduler.get_job("collect")
+        return {
+            "enabled": c.enabled,
+            "every_minutes": c.every_minutes,
+            "servers": out_servers,
+            "sources": sources,
+            "broken": [{"id": cid, "message": msg} for cid, msg in c.broken],
+            "hidden": hidden,
+            "kinds": ITEM_KINDS,
+            "next_run_at": collect["next_run_at"] if collect and collect["enabled"] else None,
+            "config_error": live.config_error,
+        }
+
+    @app.get("/api/collector")
+    async def get_collector() -> dict[str, Any]:
+        return collector_view()
+
+    @app.put("/api/collector")
+    async def put_collector(body: CollectorPatch) -> dict[str, Any]:
+        _no_demo()
+        if body.enabled is not None:
+            settings.set("collector.enabled", body.enabled)
+            await apply_collector()
+        return collector_view()
+
+    async def _sources_changed() -> None:
+        await apply_collector()
+        refresh_brief()
+
+    async def set_source_on(cid: str, on: bool) -> None:
+        """Turn a collector source on or off. On also turns reading on, and reads it soon."""
+        store.set_connector_enabled(conn, cid, on)
+        if on and not live.collector.enabled:
+            settings.set("collector.enabled", True)
+        await _sources_changed()
+        if on:
+            scheduler.collect_soon()
+
+    @app.put("/api/collector/servers/{server}")
+    async def toggle_server(server: str, body: ServerToggle) -> dict[str, Any]:
+        """A Claude connector's on/off switch: on makes (or re-enables) a source that reads
+        that server, with settings suggested from its name; off just pauses it."""
+        _no_demo()
+        known = {sv["name"] for sv in list_servers(conn)}
+        if server not in known:
+            raise HTTPException(404, "unknown server: scan first")
+        name = server_sources().get(server)
+        if name is None and body.on:
+            taken = {src.name for src in live.collector.sources}
+            entry = setup_logic.suggest_source(server, taken)
+            try:
+                name = save_source(conn, entry).name
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+        if name is not None:
+            await set_source_on(COLLECTOR_PREFIX + name, body.on)
+        return collector_view()
+
+    def _ui_source(name: str) -> None:
+        src = live.collector.source(COLLECTOR_PREFIX + name)
+        if src is not None and src.origin == "config":
+            raise HTTPException(409, f"{name!r} is defined in config.toml: edit it there")
+
+    @app.put("/api/collector/sources/{name}")
+    async def put_source(name: str, body: SourceBody) -> dict[str, Any]:
+        _no_demo()
+        _ui_source(name)
+        entry = {"name": name, **body.model_dump()}
+        if not entry["servers"] and not entry["tools"]:
+            raise HTTPException(422, "pick at least one server (or list exact tools)")
+        try:
+            src = save_source(conn, entry)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        await set_source_on(src.id, True)
+        return collector_view()
+
+    @app.delete("/api/collector/sources/{name}")
+    async def remove_source(name: str) -> dict[str, Any]:
+        _no_demo()
+        _ui_source(name)
+        if not delete_db_source(conn, name):
+            raise HTTPException(404, "collector source not found")
+        await _sources_changed()
+        return collector_view()
+
+    @app.post("/api/collector/sources/{name}/test")
+    async def test_source(name: str) -> dict[str, Any]:
+        """Run the collector for this one source now and say what happened."""
+        src = live.collector.source(COLLECTOR_PREFIX + name)
+        if src is None:
+            raise HTTPException(404, "collector source not found")
+        if not live.collector.enabled:
+            raise HTTPException(409, "the collector is off: turn it on first")
+        if scheduler.get_job("collect") is None:
+            raise HTTPException(409, "the collect job isn't set up yet")
+        task = scheduler.launch("collect", "manual", only=[src.id])
+        if task is None:
+            raise HTTPException(409, "a collect run is already in progress; try again in a moment")
+        run = await task
+        row = next((r for r in store.list_connectors(conn) if r["id"] == src.id), {})
+        stored = conn.execute("SELECT COUNT(*) FROM items WHERE source = ?", (src.id,)).fetchone()[
+            0
+        ]
+        return {"run": run, "source": row, "items_stored": stored}
+
+    @app.post("/api/collector/scan")
+    async def scan_tools() -> dict[str, Any]:
+        """The honest scan (one small Haiku call). Refused while AI is off."""
+        _no_demo()
+        if settings.get("ai.kill_switch"):
+            raise HTTPException(409, "AI is off (kill switch): turn it on to scan")
+        provider = providers.get("claude_cli")
+        if provider is None:
+            raise HTTPException(422, "the claude CLI provider isn't available")
+        report, run = await run_scan(provider, config.data_dir, conn)
+        if run is not None:
+            record_usage(
+                conn,
+                run.result.usage,
+                origin="homebase",
+                feature="scan",
+                provider=provider.id,
+                model=run.result.model,
+                job_run_id=None,
+                at=utcnow(),
+                pricing=analytics.pricing,
+            )
+        refresh_brief()
+        return {**report.public(), "collector": collector_view()}
+
+    # ---------- setup (first run, or any time from Settings) ----------
+
+    @app.get("/api/setup")
+    async def get_setup() -> dict[str, Any]:
+        claude, codex, (gh_list, _) = await asyncio.gather(
+            accounts.claude_account(), accounts.codex_account(), accounts.gh_accounts()
+        )
+        if not config.demo:  # the agent brief mentions these
+            agent_brief.remember_accounts(settings, claude, codex, gh_list)
+        have = mcp_config.server_names(mcp_path)
+        found = await asyncio.to_thread(mcp_config.find_servers)
+        return {
+            **setup_state(),
+            "demo": config.demo,
+            "python": setup_logic.python_report(),
+            "data_dir": str(config.data_dir),
+            "ai": {
+                "default_provider": settings.get("ai.default_provider"),
+                "claude": claude.public(),
+                "codex": codex.public(),
+            },
+            "import": [f.public() for f in found if f.name not in have],
+            "collector": collector_view(),
+        }
+
+    @app.post("/api/setup/import")
+    async def import_servers(body: ImportBody) -> dict[str, Any]:
+        _no_demo()
+        found = {f.id: f for f in await asyncio.to_thread(mcp_config.find_servers)}
+        unknown = [i for i in body.ids if i not in found]
+        if unknown:
+            raise HTTPException(404, f"not found: {', '.join(unknown)}")
+        mode: mcp_config.Mode = "env" if body.mode == "env" else "keyring"
+        plans = [mcp_config.plan_import(found[i], mode) for i in body.ids]
+        names = [pl.name for pl in plans]
+        if len(set(names)) != len(names):
+            raise HTTPException(422, "two of those servers have the same name; import one")
+        try:
+            notes = mcp_config.apply_import(mcp_path, plans)
+        except ValueError as exc:
+            raise HTTPException(422, f"{mcp_path.name}: {exc}") from None
+        except Exception as exc:  # keyring failures are shown, never swallowed
+            raise HTTPException(500, f"couldn't store a secret in the OS keyring: {exc}") from None
+        await mcp_changed()
+        return {"notes": notes, "servers": [pl.public() for pl in plans]}
+
+    @app.put("/api/connectors/github/host")
+    async def put_github_host(body: HostBody) -> list[dict[str, Any]]:
+        """GitHub Enterprise or github.com: saved in SQLite, applied right away."""
+        _no_demo()
+        try:
+            setup_logic.apply(conn, settings, config.raw, github={"host": body.host})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        apply_auth_overrides()
+        refresh_brief()
+        return await check_connector("github")
+
+    @app.post("/api/setup/done")
+    async def setup_done() -> dict[str, Any]:
+        settings.set("setup.done", True)
+        await hub.broadcast("setup.updated", setup_state())
+        return setup_state()
+
+    @app.post("/api/config/reload")
+    async def post_reload() -> dict[str, Any]:
+        return await reload_config()
+
+    # ---------- login service: keep running after the terminal closes ----------
+
+    @app.get("/api/service")
+    async def get_service() -> dict[str, Any]:
+        installed = await asyncio.to_thread(service.installed)
+        return {"run_mode": run_mode, "installed": installed}
+
+    @app.post("/api/service/install")
+    async def install_service() -> dict[str, Any]:
+        _no_demo()
+        explicit = None if config.data_dir == default_data_dir() else config.data_dir
+        ok, lines = await asyncio.to_thread(
+            service.install, port, config.data_dir, explicit_data_dir=explicit
+        )
+        if not ok:
+            raise HTTPException(500, " · ".join(lines[-2:]))
+        takeover = run_mode == "terminal"
+        return {"installed": True, "lines": lines, "takes_over_when_terminal_closes": takeover}
+
+    # ---------- agent brief (agents.md): a living note about you for your agents ----------
+
+    def brief_view() -> dict[str, Any]:
+        path = config.data_dir / agent_brief.FILE
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        return {
+            "path": str(path),
+            "text": text,
+            "words": agent_brief.count_words(text),
+            "max_words": agent_brief.MAX_WORDS,
+            "max_note_words": agent_brief.MAX_NOTE_WORDS,
+            "notes": settings.get("brief.notes"),
+            "error": live.brief_error,
+            "links": agent_brief.links_state(),
+            "memory_files": {
+                "claude": str(agent_brief.claude_memory()),
+                "codex": str(agent_brief.codex_memory()),
+            },
+        }
+
+    @app.get("/api/brief")
+    async def get_brief() -> dict[str, Any]:
+        return brief_view()
+
+    @app.post("/api/brief/refresh")
+    async def post_brief_refresh() -> dict[str, Any]:
+        _no_demo()
+        refresh_brief()
+        return brief_view()
+
+    @app.put("/api/brief/notes")
+    async def put_brief_notes(body: NotesBody) -> dict[str, Any]:
+        _no_demo()
+        try:
+            agent_brief.save_notes(conn, config, settings, body.notes)
+        except agent_brief.BriefError as exc:
+            raise HTTPException(422, str(exc)) from None
+        live.brief_error = None
+        return brief_view()
+
+    @app.put("/api/brief/links")
+    async def put_brief_links(body: LinksBody) -> dict[str, Any]:
+        """Opt in (or out) of giving the brief to every Claude Code / Codex session."""
+        _no_demo()
+        path = config.data_dir / agent_brief.FILE
+        if not path.exists():
+            refresh_brief()
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        try:
+            agent_brief.set_links(path, text, claude=body.claude, codex=body.codex)
+        except OSError as exc:
+            raise HTTPException(500, f"couldn't update your agent memory file: {exc}") from None
+        return brief_view()
 
     # ---------- providers & settings ----------
 

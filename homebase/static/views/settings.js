@@ -1,7 +1,9 @@
-// Settings: AI provider, limits, hours, redaction, and per-connector AI permission.
+// Settings: AI provider, limits, hours, redaction, per-connector AI permission, home
+// layout, notifications, the login service, and your agent brief.
 
 import { api } from "../api.js";
-import { h, mount } from "../dom.js";
+import { h, mount, setStatus } from "../dom.js";
+import { keepRunning } from "./keep-running.js";
 import { requestPermission } from "../notify.js";
 
 const CARD_NAMES = {
@@ -51,6 +53,53 @@ function notifySection(state) {
     h("label", { class: "field check" }, h("input", { type: "checkbox", checked: s["notify.p0"] !== false, onchange: set("notify.p0") }), " Urgent (p0) items"),
     h("label", { class: "field check" }, h("input", { type: "checkbox", checked: s["notify.agents"] !== false, onchange: set("notify.agents") }), " Agents waiting on you"),
     status);
+}
+
+function serviceSection(state) {
+  if (state.demo) return null;
+  const body = h("div", {}, h("p", { class: "hint" }, "Checking…"));
+  api("GET", "/api/service").then((svc) => body.replaceChildren(keepRunning(svc))).catch(() => body.replaceChildren());
+  return h("section", { class: "panel form" }, h("h2", { class: "section-head" }, "Keep it running"), body);
+}
+
+function briefSection(state) {
+  if (state.demo) return null;
+  const out = h("span", { class: "form-status", role: "status" });
+  const body = h("div", {}, h("p", { class: "hint" }, "Loading…"));
+  const paint = (b) => {
+    const notes = h("textarea", { class: "input", rows: "4", "aria-label": "Your notes for agents",
+      placeholder: "What you're focused on now, what to ignore, how you like to work." }, b.notes || "");
+    const count = h("span", { class: "hint" });
+    const words = () => (notes.value.trim() ? notes.value.trim().split(/\s+/).length : 0);
+    const tally = () => { count.textContent = `${words()} / ${b.max_note_words} words`; count.className = words() > b.max_note_words ? "err" : "hint"; };
+    notes.addEventListener("input", tally);
+    tally();
+    const linkBox = (key, label, file) => h("label", { class: "field check", title: file },
+      h("input", { type: "checkbox", checked: b.links[key], onchange: async (e) => {
+        try { paint(await api("PUT", "/api/brief/links", { [key]: e.target.checked })); }
+        catch (err) { setStatus(out, err.message, true); }
+      } }), ` ${label}`);
+    body.replaceChildren();
+    mount(body,
+      h("p", { class: "hint" }, "A short, living note about you for the coding agents you start: your setup, where you work, what's on your plate, and your own notes. Homebase refreshes it daily and keeps it under ",
+        `${b.max_words} words. File: `, h("code", {}, b.path)),
+      b.error ? h("p", { class: "err" }, b.error) : null,
+      h("details", { class: "brief-preview" }, h("summary", {}, `Preview (${b.words} words)`), h("pre", {}, b.text || "Not written yet.")),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, "Your notes (kept across refreshes)"), notes, count),
+      h("div", { class: "form-actions" },
+        h("button", { class: "btn btn-primary", type: "button", onclick: async () => {
+          try { paint(await api("PUT", "/api/brief/notes", { notes: notes.value })); setStatus(out, "Saved."); }
+          catch (err) { setStatus(out, err.message, true); }
+        } }, "Save notes"),
+        h("button", { class: "btn", type: "button", onclick: async () => paint(await api("POST", "/api/brief/refresh")) }, "Refresh now"),
+        out),
+      h("fieldset", { class: "fieldset" }, h("legend", {}, "Give it to your agents (optional)"),
+        linkBox("claude", "Claude Code: add an import line to your user memory", b.memory_files.claude),
+        linkBox("codex", "Codex: keep a copy in your global AGENTS.md", b.memory_files.codex),
+        h("p", { class: "hint" }, "Off by default. Homebase adds a marked block it can remove again; nothing else in those files changes.")));
+  };
+  api("GET", "/api/brief").then(paint).catch((err) => body.replaceChildren(h("p", { class: "err" }, err.message)));
+  return h("section", { class: "panel form" }, h("h2", { class: "section-head" }, "Agent brief (agents.md)"), body);
 }
 
 function field(label, input, hint) {
@@ -129,7 +178,8 @@ export function render(root, state) {
       : null,
     h("div", { class: "form-actions" }, h("button", { class: "btn btn-primary", type: "submit" }, "Save"), status));
 
-  mount(root, h("div", { class: "topbar" }, h("h1", {}, "Settings")), form, layoutSection(state), notifySection(state));
+  mount(root, h("div", { class: "topbar" }, h("h1", {}, "Settings")), form, serviceSection(state), briefSection(state),
+    layoutSection(state), notifySection(state));
 }
 
 // Re-rendering would wipe unsaved edits; the app only re-renders this view on navigation.

@@ -1,6 +1,6 @@
 # Homebase
 
-An open-source, local-first assistant and action center. One homepage shows what needs your attention across Slack, Teams, Outlook, GitHub, your calendar, company announcements, and your own Claude Code / Codex terminals. AI work runs on **your own** Claude or ChatGPT subscription through the official `claude` / `codex` CLI.
+An open-source, local-first assistant and action center. One homepage shows what needs your attention across Slack, Teams, Outlook, GitHub, your calendar, company announcements, and your own Claude Code / Codex terminals. AI work runs on **your own** Claude or ChatGPT subscription through the official `claude` / `codex` CLI. Your work tools come in through the **Claude connectors you already have**: switch them on, no app registrations.
 
 **Scope.** Homebase gathers, sorts, shows, and stores. A cheap model (Haiku by default) only collects what's new, judges what needs you, and summarizes it. The work itself (reviewing a PR, fixing a build, replying to someone) is yours to do, with your own Claude Code or Codex agents; Homebase shows those agents too, and can start one in any folder.
 
@@ -24,22 +24,52 @@ An open-source, local-first assistant and action center. One homepage shows what
 | **M9 Polish**: keyboard shortcuts, search, notifications, themes, home layout, `pipx` packaging, `doctor`, screenshots | ✅ done |
 | **News card**: 20 applied-AI sources (feeds and sitemaps), 7-day look-back, a cheap zero-tool AI filter, links only, New / opened state | ✅ done |
 | **Agent collector**: one read-only `claude -p` run reads your own MCP tools (claude.ai connectors or local servers), only what's new since the last run (24 h max), and suggests Action Items | ✅ done (fixture-tested) |
+| **Setup**: Setup page and `homebase setup`, Claude connectors with on/off switches, MCP import, GitHub Enterprise, login service, `agents.md` brief | ✅ done (fixture-tested) |
 
 ## Install and run
 
+**Needs:** Python **3.11 or newer** (3.9 and 3.10 are past end of life), and for AI
+features the `claude` CLI logged in (or `codex`). Check with `python3 --version`.
+
+The easiest install is with [uv](https://docs.astral.sh/uv/), which fetches Python 3.11 by
+itself if yours is older, so you don't have to touch your system Python:
+
 ```sh
-pipx install .                 # or: pip install .   (Python 3.11+)
-homebase --demo                # fake data and sample usage, no accounts needed
-homebase                       # real mode: turn sources on from the Connectors page
-homebase doctor                # environment report; never prints secrets
-homebase tools                 # MCP tools the agent collector can use (one small Haiku call)
+# 1. install uv (once), if you don't have it
+curl -LsSf https://astral.sh/uv/install.sh | sh                      # macOS / Linux
+powershell -c "irm https://astral.sh/uv/install.ps1 | iex"            # Windows
+
+# 2. install Homebase (uv picks a Python 3.11+ for it)
+uv tool install --python 3.11 git+https://github.com/Evanjbraun/homebase
 ```
 
-Options: `--port N` (default 8765), `--data-dir PATH`, `--no-browser`.
+Already use pipx? `pipx install --python python3.11 git+https://github.com/Evanjbraun/homebase`
+(pipx itself: `python3 -m pip install --user pipx`). From a checkout:
+`python3.11 -m venv .venv`, activate it, `pip install -e ".[dev]"`.
 
-From a checkout: `python -m venv .venv`, activate it, `pip install -e ".[dev]"`, then `python -m homebase --demo`.
+```sh
+homebase setup                 # first time: accounts, Claude connectors, login service, agent brief
+homebase                       # start it (the browser opens; Setup opens if nothing is set up)
+homebase --demo                # fake data and sample usage, no accounts needed
+homebase tools                 # MCP scan: servers and tools; fails loudly, naming what isn't ready
+homebase doctor                # environment report; never prints secrets
+homebase service install       # run in the background, started at login (uninstall | status)
+```
 
-Data lives in `%APPDATA%\homebase` on Windows and `~/.homebase` elsewhere: `homebase.db`, `config.toml`, `pricing.toml`, `profile.md`, `mcp.json`, `mappers/`. Demo mode uses a separate `demo.db` that is reset on each demo launch, so fake data never mixes with real data. Edit `profile.md` (your role, VIPs, projects): triage and digests use it.
+Options: `--port N` (default 8765), `--data-dir PATH`, `--no-browser`, `--log-file PATH`.
+If the port is taken, Homebase says by what: if it's Homebase itself, it opens that one.
+
+**Keep it running.** Started from a terminal, Homebase stops when the terminal closes.
+**Install login service** (Setup or Settings, or `homebase service install`) runs it at
+login instead, per user with no admin rights (launchd, systemd user service, or a Task
+Scheduler logon task), logging to `homebase.log`. It takes over from a terminal Homebase
+when that terminal closes. On Linux, `loginctl enable-linger $USER` keeps it running
+after logout.
+
+What you set in the browser or `homebase setup` is saved in `homebase.db` and lasts past
+setup and restarts. `config.toml` is yours to edit by hand; Homebase never rewrites it.
+
+Data lives in `%APPDATA%\homebase` on Windows and `~/.homebase` elsewhere: `homebase.db`, `config.toml`, `pricing.toml`, `profile.md`, `mcp.json`, `agents.md`, `mappers/`. Edits to `config.toml` and `mcp.json` apply within seconds, no restart. Demo mode uses a separate `demo.db` that is reset on each demo launch, so fake data never mixes with real data, and saves no setup. Edit `profile.md` (your role, VIPs, projects): triage, digests, and the agent brief use it.
 
 ## Using it
 
@@ -60,7 +90,7 @@ Data lives in `%APPDATA%\homebase` on Windows and `~/.homebase` elsewhere: `home
 1. **Local first.** Binds to `127.0.0.1`. One SQLite file. No hosted backend, no telemetry, no update pings.
 2. **Honest state.** Every card shows when it last synced and whether its source is healthy. Empty states say so plainly. Fake data only in `--demo`.
 3. **Control over magic.** AI gathers, sorts, and suggests; it doesn't do the work. Nothing is sent, posted, merged, or typed into a terminal without your explicit click or keystroke.
-4. **Cheap by default.** Plain code for anything it can do reliably; Haiku for the rest. Plain APIs fetch data, rules judge item kinds whose meaning is certain, and model calls happen only for new or changed items that need judgment, within limits you set. The opt-in agent collector is the exception that fetches with a model, because no code can know every MCP server's tools ahead of time.
+4. **Cheap by default.** Plain code for anything it can do reliably; Haiku for the rest. Plain APIs fetch data, rules judge item kinds whose meaning is certain, and model calls happen only for new or changed items that need judgment, within limits you set. The agent collector is the exception that fetches with a model, because no code can know every MCP server's tools ahead of time; it reads only the connectors you switch on.
 5. **Earn complexity.** Vanilla HTML/CSS/JS, no build step, few Python dependencies.
 
 ## Security model
@@ -97,7 +127,7 @@ images can be exported to WebP; interface icons remain sharp vectors.
 
 ```
 homebase/
-  __main__.py      CLI: serve, --demo, --port, doctor
+  __main__.py      CLI: serve (--demo, --service), setup, tools, doctor, service
   server.py        FastAPI app, guard middleware, REST routes, /ws
   ws.py            hub: sequenced events + snapshot (carries the seq it reflects)
   db.py            sqlite3 (WAL), numbered migrations in migrations/
@@ -108,6 +138,12 @@ homebase/
   tasks.py         suggested/open/done tasks, dedupe by title + thread
   news.py          News sources, feed/sitemap collection, links-only storage (brain/news.py filters)
   collector.py     agent collector: one read-only MCP tool run -> items, triage, suggested tasks
+  scan.py          MCP scan: which servers and tools the collector can reach, and why not
+  mcp_config.py    Homebase's mcp.json: ${VAR} references, import from Claude's settings
+  setup.py         first-run setup logic (setup_wizard.py: the terminal version)
+  accounts.py      claude / codex / gh login status (never reads a token)
+  service.py       login service: launchd, systemd user service, Task Scheduler
+  agent_brief.py   agents.md: the living brief for your coding agents
   brain/           providers/, prompts/, schemas.py, runner.py (validate+retry), triage.py, digest.py
   agents/          detect.py (psutil), transcripts.py (tail parsing), service.py (scan loop),
                    pty_session.py (ConPTY/pty manager), activity.py (prompt/ready detection)
@@ -124,22 +160,37 @@ tests/             pytest
 
 ## Connectors
 
+**Claude connectors (the default).** The Connectors page lists the MCP servers your
+`claude` login reaches (claude.ai connectors like Slack, Gmail, Calendar, Jira, and
+servers in Homebase's own `mcp.json`), each with an **on/off switch**. Switch one on and
+the agent collector reads what's new in it every 30 minutes with read-only tools; the
+first read runs right away. No app registrations, tokens, or field maps.
+
+MCP servers you added to Claude Code or Claude Desktop aren't visible to the collector,
+which runs isolated from your Claude settings; Homebase lists them and Setup can import
+them. See **[docs/agent-collector.md](docs/agent-collector.md)**.
+
+**Built-in connectors (optional, under Advanced).** Direct API connectors with their own
+app registration or token, for a tool that isn't connected to Claude or to sync with no
+AI at all. They start **off**.
+
 **Email widget:** connect Gmail, Outlook, or both; switch between **Important** and
 **All inbox**, and filter by provider. Provider importance signals work without AI;
 Homebase triage can add urgent/needs-reply signals. Native inbox reads exclude
 spam and trash. Setup, read-only permissions, personal Outlook accounts, and the
 optional MCP email mapping are in **[docs/email-setup.md](docs/email-setup.md)**.
 
-Real connectors start **off**. Turn them on from the Connectors page, or in `config.toml`:
+Turn built-in connectors on under **Advanced** on the Connectors page, or in `config.toml`:
 
 ```toml
 [connectors.github]
 enabled = true
+host = "github.example.com"  # GitHub Enterprise; leave out for github.com (Setup fills it from gh)
 use_gh_cli = true      # default; falls back to a PAT in the OS keyring
 notifications = true   # include unread GitHub notifications
 ```
 
-**GitHub** (read-only) pulls review requests, your open PRs whose latest commit has failing checks, PRs assigned to you, issues/PRs mentioning you (last 14 days), and unread notifications. One GraphQL query plus one REST call per sync. Auth uses the logged-in `gh` CLI (Homebase never sees its token). If `gh` isn't available, paste a personal access token on the Connectors page and it goes straight to the OS keyring.
+**GitHub** (read-only) pulls review requests, your open PRs whose latest commit has failing checks, PRs assigned to you, issues/PRs mentioning you (last 14 days), and unread notifications. One GraphQL query plus one REST call per sync. Auth uses the logged-in `gh` CLI for that host (`gh api --hostname`; Homebase never sees its token). If `gh` isn't available, paste a personal access token on the Connectors page and it goes straight to the OS keyring, one per host. GitHub Enterprise Server (`https://<host>/api/v3`) and GitHub Enterprise Cloud with data residency (`*.ghe.com`) both work; set the host in Setup, on the GitHub card, or in `config.toml`.
 
 **Resolved upstream.** For each kind a connector reports completely (e.g. "open review requests"), items that disappear (review submitted, PR merged, notification read on GitHub) leave the screen automatically. They come back if they reappear. Your own Done is separate and sticky. Each query is capped at 30 results and notifications at 50, so beyond those caps the oldest items may drop off.
 
@@ -151,9 +202,19 @@ notifications = true   # include unread GitHub notifications
 
 **Any MCP server** (Jira, Linear, ServiceNow, Confluence, Gmail, …) becomes a source without code changes: register it in `mcp.json` (same shape as Claude Desktop/Code), then add a `[[connectors.mcp]]` entry naming the tool, its arguments, and a field map or a small mapper module. **RSS/Atom** feeds go to Company Announcements. See **[docs/add-a-source.md](docs/add-a-source.md)**. These MCP calls run only in the connector layer during sync, never inside a model call.
 
-**Agent collector.** If your tools are already connected to Claude, you can skip app registrations and field maps: list each source's read tools in `[[collector.sources]]` and one `claude -p` run every 15 minutes reads what's new since its last run (never more than 24 hours back; calendars read the next 24 hours), stores it in the same items table, and decides what goes to **Action Items** as suggested tasks. This is the only place a model calls tools: read tools only (names containing a write verb are refused), no built-in tools, `--permission-mode dontAsk` with an explicit allowlist, no user settings, and an audited transcript. Setup and guardrails: **[docs/agent-collector.md](docs/agent-collector.md)**.
+**How the agent collector reads.** One `claude -p` run reads what's new since the last run (24 hours at most; calendars read the next 24 hours) and decides what goes to **Action Items**. It's the only place a model calls tools, and only read tools; the guardrails are in **[docs/agent-collector.md](docs/agent-collector.md)**.
 
 Every sync records honest health: `ok`, `needs_auth`, `forbidden`, `rate_limited`, or `error`, with the exact message.
+
+## Agent brief (agents.md)
+
+A short, living note about you for the coding agents you start, so a fresh agent doesn't
+begin from zero. Homebase writes `agents.md` in your data folder with plain code (no
+model): your setup, where your agents work, this week's open tasks and urgent items, what
+you pay attention to (`profile.md`), and a few rules for agents. It stays under 500
+words and is refreshed daily; your own notes (up to 200 words, edited in Settings or in
+the file) are kept. In Settings you can link it into Claude Code (`~/.claude/CLAUDE.md`)
+or Codex (`~/.codex/AGENTS.md`). It leaves out sources whose "Send content to AI" is off.
 
 ## News
 

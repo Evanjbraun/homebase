@@ -28,6 +28,6 @@ export function render(state) {
           h("div", { class: "item-actions" },
             join ? h("a", { class: "btn", href: join, target: "_blank", rel: "noopener noreferrer" }, "Join") : null));
       }))
-    : emptyState(`Nothing in the next ${WINDOW_HOURS} hours.`, enabledConnectors(state.connectors, sources).length ? null : "Connect Microsoft 365, or add a calendar to the agent collector.");
+    : emptyState(`Nothing in the next ${WINDOW_HOURS} hours.`, enabledConnectors(state.connectors, sources).length ? null : "Turn on your calendar under Claude connectors.");
   return cardShell({ id, title: "Next Up", count: meetings.length, updated: syncLabel(state.connectors, sources), body });
 }

@@ -284,14 +284,15 @@ td .pill { white-space: nowrap; }
 .field-label { font-size: 13px; font-weight: 600; }
 .field.check { flex-direction: row; align-items: center; gap: 8px; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); column-gap: 20px; }
-.fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; margin-top: 12px; }
+.fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin-top: 14px; }
+.fieldset legend { padding: 0 6px; margin-left: -2px; font-size: 12px; font-weight: 600; }
 .form-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .form-status { margin: 0; font-size: 13px; color: var(--muted); }
 .icon-btn { width: 28px; padding: 3px 0; text-align: center; font-weight: 700; }
 .item-top { overflow: hidden; }
 
 /* ---------- M2: connectors, card chips ---------- */
-.connector { padding: 14px 18px; margin-bottom: 14px; }
+.connector { padding: 18px 22px; margin-bottom: 14px; }
 .connector-head { display: flex; align-items: center; gap: 10px; }
 .connector-head h2 { margin: 0; font-size: 16px; }
 .connector-head .updated { margin-left: auto; }
@@ -605,8 +606,120 @@ th, td { border-bottom-color: rgba(30, 41, 59, 0.7); }
 .bar { background: var(--inset); }
 
 /* Email widget */
-.email-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; padding: 0 0 .8rem; }
+.email-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; padding: 6px 18px 10px; }
 .email-tabs { display: flex; gap: .3rem; }
 .email-controls select { max-width: 12rem; }
-.email-connect { display: inline-block; margin-top: .8rem; font-size: .85rem; }
+.email-connect { display: inline-block; margin: 10px 18px 16px; font-size: .85rem; }
 .src-gmail { background: #fce8e6; color: #b3261e; }
+
+/* ---------- setup, Claude connectors, first-run banners ---------- */
+.home-banner { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 22px; margin-bottom: 16px; }
+.home-banner h2 { margin: 0 0 4px; font-size: 15px; }
+.home-banner p { margin: 0; }
+.home-banner .btn { flex: none; }
+.home-banner-line { margin: 0 0 14px; }
+.facts code, .hint code, p code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 1px 6px;
+  border-radius: 6px; background: var(--surface-2); }
+.page-note { margin: -6px 0 18px; }
+
+/* panels: room between content and the rounded border */
+.cpanel { padding: 20px 24px 22px; margin-bottom: 16px; }
+.cpanel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 4px; }
+.cpanel-head h2 { margin: 0 0 4px; font-size: 16px; }
+.cpanel-head p { margin: 0; }
+.cpanel-actions, .cpanel-actions-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cpanel-actions-row { margin: 10px 0 4px; }
+.cpanel-intro { margin: 8px 0 12px; max-width: 760px; }
+.cpanel > .err, .cpanel > .form-status { margin: 8px 0; }
+
+/* on/off switch (a real checkbox underneath: keyboard and screen readers work) */
+.toggle { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; flex: none; }
+.toggle input { position: absolute; opacity: 0; width: 36px; height: 20px; margin: 0; cursor: pointer; }
+.toggle-track { width: 36px; height: 20px; border-radius: 999px; background: var(--border); position: relative;
+  transition: background .15s; flex: none; }
+.toggle-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .2); transition: transform .15s; }
+.toggle input:checked + .toggle-track { background: var(--ok); }
+.toggle input:checked + .toggle-track::after { transform: translateX(16px); }
+.toggle input:focus-visible + .toggle-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+.toggle input:disabled + .toggle-track { opacity: .45; }
+.toggle input:disabled { cursor: not-allowed; }
+.toggle-labeled { font-size: 13px; }
+
+/* connector rows */
+.server-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.server-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 14px;
+  padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--inset); }
+.server-row.is-on { background: var(--surface); }
+.server-row > .toggle { margin-top: 1px; }
+.server-main { min-width: 0; }
+.server-main p { margin: 4px 0 0; }
+.server-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.server-title strong { font-size: 14px; }
+.server-title .pill { height: 22px; font-size: 11px; padding: 0 9px; }
+.server-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.empty-block { padding: 18px 20px; border: 1px dashed var(--border); border-radius: 14px; margin-top: 8px; }
+.empty-block p { margin: 0 0 8px; }
+.empty-title { font-weight: 600; }
+.callout { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--surface-2); font-size: 12.5px; line-height: 1.55; }
+.status-link { color: inherit; text-decoration: underline dotted; }
+
+/* source editor */
+.source-editor { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.editor-wrap { margin-top: 12px; }
+.editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+.check-grid { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.source-editor textarea { width: 100%; }
+
+/* built-in connectors, folded under Advanced */
+.advanced { padding: 0; margin-top: 8px; }
+.advanced > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px; padding: 18px 24px; }
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary::before { content: "▸"; color: var(--muted); }
+.advanced[open] > summary::before { content: "▾"; }
+.advanced-title { font-weight: 600; font-size: 15px; }
+.advanced-intro { margin: -6px 24px 14px; max-width: 760px; }
+.builtin-list { padding: 0 24px 8px; }
+
+/* setup */
+.setup-body { max-width: 980px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 12px 0 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pick-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+.pick-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setup-done { display: flex; align-items: center; gap: 14px; margin: 6px 0 28px; }
+.brief-preview { margin: 10px 0; }
+.brief-preview summary { cursor: pointer; font-weight: 600; }
+.brief-preview pre { white-space: pre-wrap; font-size: 12px; line-height: 1.5; max-height: 360px; overflow: auto;
+  padding: 12px 14px; border-radius: 10px; background: var(--surface-2); margin: 8px 0 0; }
+
+/* tables with controls: line rows up on the middle */
+tbody td, tbody th { vertical-align: middle; }
+
+/* the brand never spills out of a narrow nav */
+.brand { min-width: 0; }
+.brand .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.demo-tag { flex: none; }
+
+@media (max-width: 760px) {
+  .server-row { grid-template-columns: auto minmax(0, 1fr); }
+  .server-actions { grid-column: 2; justify-content: flex-start; }
+  .cpanel { padding: 16px 16px 18px; }
+  .home-banner { flex-direction: column; align-items: flex-start; }
+}
+
+/* stacked sections on a page never touch */
+.view > .panel + .panel, .view > .panel.form + section, .view > section + .panel { margin-top: 16px; }
+.note-warn { color: var(--warn); font-size: 12px; line-height: 1.5; }
+
+/* wide tables scroll inside their panel instead of squeezing columns */
+.table-wrap > table { min-width: 820px; }
+.table-wrap td:nth-child(2) { white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  /* narrow nav: the name stays whole and the demo tag moves to the corner */
+  .brand { position: relative; padding: 0 12px 0 16px; gap: 7px; }
+  .brand .label { overflow: visible; text-overflow: clip; }
+  .demo-tag { position: absolute; top: 10px; right: 10px; font-size: 8.5px; padding: 0 4px; letter-spacing: 0; }
+}

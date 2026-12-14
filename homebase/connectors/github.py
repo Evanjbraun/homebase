@@ -1,6 +1,9 @@
 """GitHub connector: review requests, my PRs with failing checks, assigned PRs, mentions,
 and unread notifications. Uses the logged-in `gh` CLI when available, else a PAT from
-the OS keyring. Read-only: this connector never writes to GitHub."""
+the OS keyring. Read-only: this connector never writes to GitHub.
+
+Works with github.com, GitHub Enterprise Server (`host = "github.example.com"`), and
+GitHub Enterprise Cloud with data residency (`host = "example.ghe.com"`)."""
 
 from __future__ import annotations
 
@@ -19,8 +22,10 @@ import httpx
 from ..keystore import get_secret
 from .base import ConnectorError, ConnectorHealth, FetchResult, RawItem
 
-PAT_SECRET = "github_pat"
+PAT_SECRET = "github_pat"  # github.com; other hosts: github_pat:<host>
+DEFAULT_HOST = "github.com"
 API = "https://api.github.com"
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?$")
 TIMEOUT_S = 30
 MAX_PER_QUERY = 30
 MENTION_WINDOW_DAYS = 14
@@ -53,6 +58,34 @@ fragment PR on PullRequest {
 """
 
 
+# ---------------------------------------------------------------- hosts
+
+
+def normalize_host(value: str | None) -> str:
+    """'https://github.example.com/' -> 'github.example.com'. Raises ValueError if it
+    isn't a plain host name."""
+    host = (value or "").strip().lower()
+    host = re.sub(r"^https?://", "", host).rstrip("/")
+    if not host:
+        return DEFAULT_HOST
+    if not HOST_RE.match(host):
+        raise ValueError(f"{value!r} isn't a host name like github.example.com")
+    return host
+
+
+def api_urls(host: str) -> tuple[str, str]:
+    """(REST base, GraphQL URL) for a GitHub host."""
+    if host == DEFAULT_HOST:
+        return API, f"{API}/graphql"
+    if host.endswith(".ghe.com"):
+        return f"https://api.{host}", f"https://api.{host}/graphql"
+    return f"https://{host}/api/v3", f"https://{host}/api/graphql"
+
+
+def pat_secret(host: str) -> str:
+    return PAT_SECRET if host == DEFAULT_HOST else f"{PAT_SECRET}:{host}"
+
+
 # ---------------------------------------------------------------- transports
 
 
@@ -82,8 +115,9 @@ class GhCliTransport:
 
     name = "gh"
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, host: str = DEFAULT_HOST) -> None:
         self.path = path
+        self.host = host
 
     async def _run(self, args: list[str], stdin: str = "") -> tuple[int, str, str]:
         kwargs: dict[str, Any] = {}
@@ -107,11 +141,15 @@ class GhCliTransport:
         return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
     async def check(self) -> ConnectorHealth:
-        code, out, err = await self._run(["auth", "status", "--hostname", "github.com"])
+        code, out, err = await self._run(["auth", "status", "--hostname", self.host])
         if code != 0:
-            return ConnectorHealth("needs_auth", "gh is not logged in: run `gh auth login`")
-        m = re.search(r"Logged in to github\.com account (\S+)", out + err)
-        return ConnectorHealth("ok", f"via gh as {m.group(1)}" if m else "via gh")
+            login = "gh auth login" + ("" if self.host == DEFAULT_HOST else f" -h {self.host}")
+            return ConnectorHealth(
+                "needs_auth", f"gh is not logged in to {self.host}: run `{login}`"
+            )
+        m = re.search(rf"Logged in to {re.escape(self.host)} account (\S+)", out + err)
+        where = "" if self.host == DEFAULT_HOST else f" on {self.host}"
+        return ConnectorHealth("ok", f"via gh as {m.group(1)}{where}" if m else f"via gh{where}")
 
     def _raise(self, code: int, err: str) -> None:
         m = re.search(r"HTTP (\d{3})", err)
@@ -123,7 +161,9 @@ class GhCliTransport:
 
     async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps({"query": query, "variables": variables})
-        code, out, err = await self._run(["api", "graphql", "--input", "-"], stdin=body)
+        code, out, err = await self._run(
+            ["api", "--hostname", self.host, "graphql", "--input", "-"], stdin=body
+        )
         try:
             data: dict[str, Any] = json.loads(out)
         except ValueError:
@@ -134,7 +174,7 @@ class GhCliTransport:
         return data
 
     async def rest(self, path: str) -> Any:
-        code, out, err = await self._run(["api", path])
+        code, out, err = await self._run(["api", "--hostname", self.host, path])
         if code != 0:
             self._raise(code, err)
         return json.loads(out)
@@ -145,9 +185,12 @@ class HttpTransport:
 
     name = "token"
 
-    def __init__(self, token: str, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self, token: str, client: httpx.AsyncClient | None = None, host: str = DEFAULT_HOST
+    ) -> None:
+        rest, self._graphql_url = api_urls(host)
         self._client = client or httpx.AsyncClient(
-            base_url=API,
+            base_url=rest,
             timeout=TIMEOUT_S,
             headers={
                 "Authorization": f"Bearer {token}",
@@ -177,7 +220,9 @@ class HttpTransport:
         return ConnectorHealth("ok", f"via token as {r.json().get('login')}")
 
     async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        r = await self._client.post("/graphql", json={"query": query, "variables": variables})
+        r = await self._client.post(
+            self._graphql_url, json={"query": query, "variables": variables}
+        )
         self._check_response(r)
         data: dict[str, Any] = r.json()
         if data.get("data") is None:
@@ -190,11 +235,11 @@ class HttpTransport:
         return r.json()
 
 
-def resolve_transport(use_gh_cli: bool = True) -> Transport | None:
+def resolve_transport(use_gh_cli: bool = True, host: str = DEFAULT_HOST) -> Transport | None:
     if use_gh_cli and (path := shutil.which("gh")):
-        return GhCliTransport(path)
-    token = get_secret(PAT_SECRET)
-    return HttpTransport(token) if token else None
+        return GhCliTransport(path, host)
+    token = get_secret(pat_secret(host))
+    return HttpTransport(token, host=host) if token else None
 
 
 # ---------------------------------------------------------------- parsing
@@ -229,17 +274,20 @@ def failing_checks(commit: dict[str, Any]) -> tuple[list[str], int] | None:
     return sorted(set(failed)), int(ctx.get("totalCount") or len(ctx.get("nodes") or []))
 
 
-def api_to_html_url(api_url: str | None, fallback: str | None) -> str | None:
-    """https://api.github.com/repos/o/r/pulls/1 -> https://github.com/o/r/pull/1"""
-    if not api_url:
+def api_to_html_url(
+    api_url: str | None, fallback: str | None, host: str = DEFAULT_HOST
+) -> str | None:
+    """https://api.github.com/repos/o/r/pulls/1 -> https://github.com/o/r/pull/1. Only the
+    configured host's API is rewritten (https://ghe.example.com/api/v3/repos/... for an
+    Enterprise Server); anything else falls back."""
+    rest = api_urls(host)[0] + "/repos/"
+    if not api_url or not api_url.startswith(rest):
         return fallback
-    m = re.match(
-        r"https://api\.github\.com/repos/([^/]+/[^/]+)/(pulls|issues|commits)/(\w+)$", api_url
-    )
+    m = re.match(r"([^/]+/[^/]+)/(pulls|issues|commits)/(\w+)$", api_url[len(rest) :])
     if not m:
         return fallback
     kind = {"pulls": "pull", "issues": "issues", "commits": "commit"}[m.group(2)]
-    return f"https://github.com/{m.group(1)}/{kind}/{m.group(3)}"
+    return f"https://{host}/{m.group(1)}/{kind}/{m.group(3)}"
 
 
 def parse_graphql(data: dict[str, Any]) -> list[RawItem]:
@@ -335,11 +383,13 @@ def parse_graphql(data: dict[str, Any]) -> list[RawItem]:
     return items
 
 
-def parse_notifications(notifs: list[dict[str, Any]], seen_urls: set[str]) -> list[RawItem]:
+def parse_notifications(
+    notifs: list[dict[str, Any]], seen_urls: set[str], host: str = DEFAULT_HOST
+) -> list[RawItem]:
     items = []
     for n in notifs:
         subject, repo = n.get("subject") or {}, n.get("repository") or {}
-        url = api_to_html_url(subject.get("url"), repo.get("html_url"))
+        url = api_to_html_url(subject.get("url"), repo.get("html_url"), host)
         if url in seen_urls:
             continue  # already shown as a review request, mention, ...
         reason = str(n.get("reason", "update")).replace("_", " ")
@@ -373,19 +423,26 @@ class GitHubConnector:
         *,
         use_gh_cli: bool = True,
         include_notifications: bool = True,
+        host: str = DEFAULT_HOST,
     ) -> None:
         self._transport = transport
         self._use_gh_cli = use_gh_cli
         self._include_notifications = include_notifications
+        self.host = host
+
+    @property
+    def pat_secret(self) -> str:
+        return pat_secret(self.host)
 
     def _t(self) -> Transport | None:
-        return self._transport or resolve_transport(self._use_gh_cli)
+        return self._transport or resolve_transport(self._use_gh_cli, self.host)
 
     async def health(self) -> ConnectorHealth:
         t = self._t()
         if t is None:
             return ConnectorHealth(
-                "needs_auth", "Install and log in to the gh CLI, or add a personal access token"
+                "needs_auth",
+                f"Install and log in to the gh CLI for {self.host}, or add a personal access token",
             )
         try:
             return await t.check()
@@ -411,6 +468,6 @@ class GitHubConnector:
         complete = {"pr_review", "pr_ci", "pr_assigned", "mention"}
         if self._include_notifications:
             notifs = await t.rest("notifications?per_page=50")
-            items += parse_notifications(notifs, {i.url for i in items if i.url})
+            items += parse_notifications(notifs, {i.url for i in items if i.url}, self.host)
             complete.add("notification")
         return FetchResult(items=items, cursor=None, complete_kinds=complete)

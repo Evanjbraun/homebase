@@ -23,6 +23,7 @@ macOS:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -79,7 +80,9 @@ def pick_window(cands: list[tuple[int, str]], folder: str | None) -> int | None:
     if not cands:
         return None
     if folder:
-        name = os.path.basename(folder.rstrip("/\\")).lower()
+        # Split on both separators: os.path only knows its own OS's, and a session's
+        # folder can be a Windows path seen from macOS/Linux (or WSL) and vice versa.
+        name = re.split(r"[\\/]", folder.rstrip("/\\"))[-1].lower()
         if name:
             for hwnd, title in cands:
                 if name in title.lower():

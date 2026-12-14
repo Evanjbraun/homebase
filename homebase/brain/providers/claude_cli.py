@@ -8,10 +8,27 @@ import re
 import shutil
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 from ._proc import capture, failure_kind, run_cli
 from .base import AgentRun, ProviderError, ProviderResult, ProviderStatus, ToolCall, Usage
+
+RUN_DIR_PREFIX = "homebase-collect-"
+MCP_WAIT_S = 30
+
+
+def mcp_wait_env(wait_s: float = MCP_WAIT_S) -> dict[str, str]:
+    """Make print mode wait for MCP servers before it starts, instead of reporting them
+    as `pending` with no tools. Versions that don't know a variable ignore it."""
+    ms = str(int(wait_s * 1000))
+    return {
+        "MCP_CONNECTION_NONBLOCKING": "false",
+        "MCP_CONNECT_TIMEOUT_MS": ms,
+        "CLAUDE_CODE_MCP_STARTUP_WAIT_MS": ms,
+        "MCP_TIMEOUT": ms,
+    }
+
 
 # Flags verified against `claude --help` (v2.1.x). Detected at runtime, never assumed.
 OPTIONAL_FLAGS = (
@@ -49,6 +66,29 @@ def parse_flags(help_text: str) -> dict[str, bool]:
     }
     flags["dontAsk"] = "dontAsk" in help_text  # a --permission-mode choice
     return flags
+
+
+def init_errors(jsonl: str) -> list[str]:
+    """`mcp_server_errors` from the init event: --mcp-config entries the CLI skipped."""
+    for line in jsonl.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("type") == "system" and ev.get("subtype") == "init":
+            out = []
+            for e in ev.get("mcp_server_errors") or []:
+                if isinstance(e, dict):
+                    name = e.get("name") or e.get("server") or "?"
+                    msg = e.get("error") or e.get("message") or json.dumps(e)[:200]
+                    out.append(f"{name}: {msg}")
+                else:
+                    out.append(str(e)[:300])
+            return out
+    return []
 
 
 def parse_stream(
@@ -216,15 +256,21 @@ class ClaudeCLI:
         mcp_config: str | None = None,
         max_usd: float | None = None,
         effort: str | None = None,
+        env: dict[str, str] | None = None,
+        mcp_servers: dict[str, dict[str, Any]] | None = None,
     ) -> AgentRun:
         """Run with the user's MCP tools, but only the read tools named in `allowed_tools`.
 
         - `--tools ""`: no built-in tools (no shell, files, or web).
         - `--permission-mode dontAsk` + `--allowedTools`: any other tool is refused.
         - `--setting-sources project` in an empty temp dir: no user or project settings,
-          so a user-level allow rule can't widen the list.
+          so a user-level allow rule can't widen the list. (It also hides MCP servers
+          kept in your Claude settings; `homebase setup` can import them.)
         - The transcript is audited: if an MCP tool outside the list ran anyway, the
           results are discarded and the run fails loudly.
+
+        `mcp_servers` (resolved, may hold secrets) is written into this run's private temp
+        folder and removed with it; otherwise `mcp_config` is passed as a path.
         """
         status = await self.available()
         if not status.available or not status.path:
@@ -244,8 +290,6 @@ class ClaudeCLI:
             argv += ["--allowedTools", ",".join(allowed_tools)]
         if f.get("--setting-sources"):
             argv += ["--setting-sources", "project"]
-        if mcp_config and f.get("--mcp-config"):
-            argv += ["--mcp-config", mcp_config]  # adds Homebase's mcp.json servers
         for flag in ("--no-session-persistence", "--disable-slash-commands"):
             if f.get(flag):
                 argv.append(flag)
@@ -258,15 +302,20 @@ class ClaudeCLI:
             argv += ["--model", model]
         if effort and f.get("--effort"):
             argv += ["--effort", effort]
-        # Load every MCP tool up front: with built-in tools off there is no tool search.
-        env = {**os.environ, "ENABLE_TOOL_SEARCH": "false"}
+        # Wait for MCP servers, and load every MCP tool up front: with built-in tools off
+        # there is no tool search.
+        run_env = {**os.environ, **mcp_wait_env(), **(env or {}), "ENABLE_TOOL_SEARCH": "false"}
 
         t0 = time.monotonic()
-        with tempfile.TemporaryDirectory(
-            prefix="homebase-collect-", ignore_cleanup_errors=True
-        ) as cwd:
+        with tempfile.TemporaryDirectory(prefix=RUN_DIR_PREFIX, ignore_cleanup_errors=True) as cwd:
+            if mcp_servers and f.get("--mcp-config"):
+                resolved = Path(cwd) / "homebase-mcp.json"  # not .mcp.json: never auto-loaded
+                resolved.write_text(json.dumps({"mcpServers": mcp_servers}), encoding="utf-8")
+                argv += ["--mcp-config", str(resolved)]
+            elif mcp_config and f.get("--mcp-config"):
+                argv += ["--mcp-config", mcp_config]  # adds Homebase's mcp.json servers
             code, out, err = await run_cli(
-                argv, stdin=prompt, cwd=cwd, timeout_s=timeout_s, env=env
+                argv, stdin=prompt, cwd=cwd, timeout_s=timeout_s, env=run_env
             )
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         final, calls, tools, servers = parse_stream(out)
@@ -294,4 +343,19 @@ class ClaudeCLI:
             calls=calls,
             available_tools=tools,
             mcp_servers=servers,
+            mcp_errors=init_errors(out),
         )
+
+
+def clean_stale_run_dirs(max_age_s: float = 3600) -> int:
+    """Remove run folders a crash left behind (they can hold resolved MCP secrets)."""
+    removed = 0
+    root = Path(tempfile.gettempdir())
+    for d in root.glob(RUN_DIR_PREFIX + "*"):
+        try:
+            if d.is_dir() and time.time() - d.stat().st_mtime > max_age_s:
+                shutil.rmtree(d, ignore_errors=True)
+                removed += 1
+        except OSError:
+            continue
+    return removed
