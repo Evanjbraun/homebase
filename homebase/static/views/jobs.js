@@ -4,9 +4,11 @@ import { api } from "../api.js";
 import { emptyState } from "../cards/card.js";
 import { h, mount, timeAgo } from "../dom.js";
 
+// Wraps between parts, never inside a cron expression.
 function scheduleText(s) {
-  if (s.every_minutes) return `every ${s.every_minutes} min${s.working_hours_only ? " (working hours)" : ""}`;
-  if (s.cron) return s.cron.join(" · ");
+  const part = (text) => h("span", { class: "nowrap" }, text);
+  if (s.every_minutes) return [part(`every ${s.every_minutes} min`), s.working_hours_only ? [" ", part("(working hours)")] : null];
+  if (s.cron) return s.cron.map((c, i) => [i ? " · " : null, part(c)]);
   if (s.after) return `after each ${s.after} with new items`;
   return "manual";
 }
@@ -41,48 +43,58 @@ function modelInput(job) {
   return input;
 }
 
+const JOB_COLS = ["Job", "Schedule", "Provider", "Model", "Last status", "Last run", "Next run", "Enabled"];
+const RUN_COLS = ["Job", "Started", "Status", "Duration", "Items in → out", "Provider / model", "Tokens", "Error"];
+
+// On narrow screens each row stacks into a block, and data-label names each value.
+const cell = (label, ...kids) => h("td", { dataset: { label } }, ...kids);
+
 export function render(root, state) {
   const ai = (j) => ["triage", "digest", "news", "collect"].includes(j.kind);
-  const rows = state.jobs.map((j) => {
+  // A connector that's off never syncs (the scheduler skips it), so its sync job isn't listed.
+  const off = new Set(state.connectors.filter((c) => !c.enabled).map((c) => `sync:${c.id}`));
+  const jobs = state.jobs.filter((j) => !off.has(j.kind));
+  const hidden = state.jobs.length - jobs.length;
+  const rows = jobs.map((j) => {
     const runBtn = h("button", { class: "btn", type: "button", disabled: j.running, onclick: async () => {
       runBtn.disabled = true;
       try { await api("POST", `/api/jobs/${j.id}/run`); } catch { /* shown via job state */ }
     } }, j.running ? "Running…" : "Run now");
     return h("tr", {},
       h("th", { scope: "row" }, j.name, j.last_error ? h("div", { class: "err" }, j.last_error) : null),
-      h("td", {}, scheduleText(j.schedule)),
-      h("td", {}, ai(j) ? providerSelect(j, state.providers, state.settings["ai.default_provider"]) : "—"),
-      h("td", {}, ai(j) ? modelInput(j) : "—"),
-      h("td", {}, j.running ? statusPill("running") : statusPill(j.last_status)),
-      h("td", {}, j.last_run_at ? timeAgo(j.last_run_at) : "—"),
-      h("td", {}, j.next_run_at ? timeAgo(j.next_run_at) : "—"),
-      h("td", {}, h("label", { class: "switch" },
-        h("input", { type: "checkbox", checked: j.enabled, "aria-label": `Enable ${j.name}`,
-          onchange: (e) => api("PATCH", `/api/jobs/${j.id}`, { enabled: e.target.checked }) }),
-        j.enabled ? "on" : "off")),
-      h("td", {}, runBtn));
+      cell(JOB_COLS[1], h("span", {}, scheduleText(j.schedule))),
+      cell(JOB_COLS[2], ai(j) ? providerSelect(j, state.providers, state.settings["ai.default_provider"]) : "—"),
+      cell(JOB_COLS[3], ai(j) ? modelInput(j) : "—"),
+      cell(JOB_COLS[4], j.running ? statusPill("running") : statusPill(j.last_status)),
+      cell(JOB_COLS[5], h("span", { class: "nowrap" }, j.last_run_at ? timeAgo(j.last_run_at) : "—")),
+      cell(JOB_COLS[6], h("span", { class: "nowrap" }, j.next_run_at ? timeAgo(j.next_run_at) : "—")),
+      cell(JOB_COLS[7], h("input", { type: "checkbox", checked: j.enabled, "aria-label": `Enable ${j.name}`,
+        onchange: (e) => api("PATCH", `/api/jobs/${j.id}`, { enabled: e.target.checked }) })),
+      h("td", { class: "row-action" }, runBtn));
   });
 
   const runRows = state.runs.slice(0, 50).map((r) => h("tr", {},
-    h("td", {}, r.job_id),
-    h("td", {}, timeAgo(r.started_at)),
-    h("td", {}, statusPill(r.status)),
-    h("td", {}, r.finished_at ? `${Math.max(0, new Date(r.finished_at) - new Date(r.started_at)) / 1000}s` : "…"),
-    h("td", {}, r.items_in ?? "—", " → ", r.items_out ?? "—"),
-    h("td", {}, r.provider ? `${r.provider}${r.model ? ` / ${r.model}` : ""}` : "—"),
-    h("td", {}, tokens(r.usage)),
-    h("td", { class: "err" }, r.error || "")));
+    cell(RUN_COLS[0], r.job_id),
+    cell(RUN_COLS[1], timeAgo(r.started_at)),
+    cell(RUN_COLS[2], statusPill(r.status)),
+    cell(RUN_COLS[3], r.finished_at ? `${Math.max(0, new Date(r.finished_at) - new Date(r.started_at)) / 1000}s` : "…"),
+    cell(RUN_COLS[4], r.items_in ?? "—", " → ", r.items_out ?? "—"),
+    cell(RUN_COLS[5], r.provider ? `${r.provider}${r.model ? ` / ${r.model}` : ""}` : "—"),
+    cell(RUN_COLS[6], tokens(r.usage)),
+    r.error ? h("td", { class: "err", dataset: { label: RUN_COLS[7] } }, r.error) : h("td", { class: "err" })));
 
   mount(root, 
     h("div", { class: "topbar" }, h("h1", {}, "Jobs"),
       state.settings["ai.kill_switch"] ? h("span", { class: "pill pill-bad" }, "AI kill switch is on: AI jobs are skipped") : null),
-    h("div", { class: "panel table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Job", "Schedule", "Provider", "Model", "Last status", "Last run", "Next run", "Enabled", ""].map((c) => h("th", { scope: "col" }, c)))),
+    h("div", { class: "panel table-wrap" }, h("table", { class: "stack-table" },
+      h("thead", {}, h("tr", {}, [...JOB_COLS, ""].map((c) => h("th", { scope: "col" }, c)))),
       h("tbody", {}, rows))),
+    hidden ? h("p", { class: "hint after-panel" }, `${hidden} sync job${hidden === 1 ? " is" : "s are"} hidden: `,
+      "their connectors are off. Turn one on under ", h("a", { href: "#/connectors" }, "Connectors"), " to see its job here.") : null,
     h("h2", { class: "sub" }, "Recent runs"),
     state.runs.length
-      ? h("div", { class: "panel table-wrap" }, h("table", {},
-          h("thead", {}, h("tr", {}, ["Job", "Started", "Status", "Duration", "Items in → out", "Provider / model", "Tokens", "Error"].map((c) => h("th", { scope: "col" }, c)))),
+      ? h("div", { class: "panel table-wrap" }, h("table", { class: "stack-table runs-table" },
+          h("thead", {}, h("tr", {}, RUN_COLS.map((c) => h("th", { scope: "col" }, c)))),
           h("tbody", {}, runRows)))
       : h("div", { class: "panel" }, emptyState("No runs yet.")));
 }

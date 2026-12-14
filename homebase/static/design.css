@@ -49,8 +49,6 @@
   --canvas: #fbfdff;
   --canvas-blue: #d4eafb;
   --canvas-mist: #edf7fd;
-  --icon-bg: #edf5fb;
-  --icon-ink: #52718b;
   --glass: linear-gradient(125deg, #b7c0c0e0, #a8b3b7db);
   --hover: #f3f4f1;
   --scroll-thumb: #c7cbc5;
@@ -91,8 +89,6 @@
   --canvas: #122030;
   --canvas-blue: #274562;
   --canvas-mist: #1b3046;
-  --icon-bg: #283b4d;
-  --icon-ink: #bdd7ef;
   --glass: linear-gradient(125deg, #65766b99, #50625b80);
   --hover: #323832;
   --scroll-thumb: #586353;
@@ -207,88 +203,6 @@ body.nav-collapsed .theme-switch { flex-direction: column; }
 body.nav-collapsed .theme-option { width: 30px; padding: 6px; font-size: 0; gap: 0; }
 body.nav-collapsed .nav-foot-actions { justify-content: center; }
 
-/* The welcome area follows the reference's generous center column and history rail. */
-.home-layout { display: grid; grid-template-columns: minmax(0, 1fr) 276px; gap: 28px;
-  align-items: stretch; margin-bottom: 34px; }
-.home-layout.home-layout-wide { grid-template-columns: minmax(0, 1fr); }
-.home-primary { min-width: 0; display: flex; flex-direction: column; }
-.home-stage { min-height: 610px; display: flex; flex-direction: column; padding: 22px 4px 4px; }
-.home-welcome { text-align: center; }
-.home-emblem { display: grid; place-items: center; width: 130px; height: 130px; margin: 0 auto 22px; }
-.home-emblem-mark { display: grid; place-items: center; width: 84px; height: 84px;
-  border-radius: 25px; background: var(--icon-bg); color: var(--icon-ink); }
-.home-eyebrow { margin: 0 0 9px; color: var(--dim); font-size: 10px; font-weight: 500;
-  text-transform: uppercase; letter-spacing: .14em; }
-.home-welcome h2 { margin: 0; color: var(--text); font-size: clamp(26px, 2.6vw, 39px);
-  font-weight: 600; line-height: 1.18; letter-spacing: -1.25px; }
-.home-welcome p { margin: 13px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
-.home-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
-  width: 100%; max-width: 542px; align-self: center; margin: 50px 0 30px; }
-.home-shortcut, :root[data-theme] a.home-shortcut { display: flex; flex-direction: column;
-  min-width: 0; min-height: 144px; padding: 13px 14px 14px; border-radius: 15px;
-  border: 0; background: var(--surface);
-  box-shadow: 0 2px 12px rgb(42 53 45 / .012); color: var(--text); text-decoration: none;
-  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
-.home-shortcut:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgb(36 48 40 / .04); }
-.shortcut-art { display: grid; place-items: center; width: 38px; height: 38px;
-  border-radius: 11px; background: var(--icon-bg); color: var(--icon-ink); margin-bottom: 22px; }
-.shortcut-title { display: block; margin-bottom: 5px; font-weight: 600; font-size: 12.5px; letter-spacing: -.1px; }
-.shortcut-description { display: block; max-width: 180px; color: var(--muted); font-size: 12px; line-height: 1.4; }
-.home-command { width: 100%; margin: auto 0 0; padding: 13px 13px 11px; border: 1px solid var(--border);
-  border-radius: 21px; background: color-mix(in srgb, var(--bg) 65%, transparent); }
-.home-command-input-row { display: flex; align-items: center; gap: 9px; color: var(--dim); }
-.home-command-input-row > .ui-icon { width: 14px; height: 14px; flex: none; }
-.home-command input { display: block; min-width: 0; flex: 1; height: 29px; padding: 0;
-  border: 0; background: transparent; box-shadow: none; outline: none; color: var(--text); font-size: 11px; }
-.home-command input::placeholder { color: var(--muted); opacity: 1; }
-.home-command:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 10%, transparent); }
-.home-command-footer { display: flex; align-items: center; gap: 8px; margin-top: 19px; }
-.command-tools { display: flex; align-items: center; gap: 7px; }
-.command-tool, :root[data-theme] a.command-tool { display: inline-flex; align-items: center;
-  gap: 6px; padding: 7px 11px; color: var(--muted); background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--surface) 90%, var(--border)); border-radius: 999px;
-  text-decoration: none; font-size: 10px; }
-.command-tool:hover { color: var(--text); background: var(--hover); }
-.command-hint { display: flex; flex: 1; gap: 7px; align-items: center; min-width: 0; font-size: 10px; color: var(--muted); }
-.home-command-footer .command-hint { justify-content: flex-end; font-size: 9px; }
-.command-hint kbd { padding: 0 3px; border: 0; background: transparent; font-size: 9px; }
-.command-hint .ui-icon { width: 13px; height: 13px; }
-.command-submit { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;
-  padding: 0; flex: none; cursor: pointer; background: linear-gradient(160deg, #2a353b, #0c171b 60%);
-  color: #fff; border: 1px solid #747e80; border-radius: 50%;
-  box-shadow: inset 0 1px 3px #ffffff80, 0 1px 3px #25383622; }
-.command-submit:hover { background: #344247; }
-.command-submit .ui-icon { width: 16px; height: 16px; }
-.home-rail { display: flex; flex-direction: column; min-width: 0; padding: 18px 14px 14px;
-  border: 1px solid color-mix(in srgb, var(--surface) 90%, var(--border)); border-radius: 24px;
-  background: var(--surface); box-shadow: var(--shadow-soft); }
-.home-rail-head { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 0 5px 15px; }
-.home-rail-head h2 { font-size: 18px; font-weight: 600; letter-spacing: -.5px; margin: 0; }
-.home-rail-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
-.rail-action, :root[data-theme] a.rail-action { width: 30px; height: 30px; margin-top: -3px;
-  display: grid; place-items: center; color: var(--dim); background: var(--inset); border-radius: 50%; }
-.rail-action:hover { color: var(--text); background: var(--surface-2); }
-.home-rail .card { flex: 1; height: auto; min-height: 0; max-height: 610px; border: 0; border-radius: 0;
-  box-shadow: none; background: transparent; }
-.home-rail .card .card-head { display: none; }
-.home-rail .card-body { padding: 0; }
-.home-rail .card-note { margin: 0 5px 8px; color: var(--muted); font-size: 10.5px; line-height: 1.6; }
-.home-rail .agent { align-items: flex-start; gap: 7px; padding: 18px 5px; }
-.home-rail .agent .adot { width: 7px; height: 7px; margin-top: 5px; }
-.home-rail .agent .src { width: 23px; height: 20px; margin-top: 0; font-size: 8px; border-radius: 7px; }
-.home-rail .agent .item-top { flex-wrap: wrap; gap: 3px 6px; overflow: visible; font-size: 10.5px; }
-.home-rail .agent .author { flex: 1 1 100%; font-size: 12px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; }
-.home-rail .agent .status-text { font-size: 10px; font-weight: 500; }
-.home-rail .agent .age { font-size: 10px; margin-left: auto; }
-.home-rail .agent .item-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden; white-space: normal; color: var(--muted); font-size: 11.5px; line-height: 1.5; margin-top: 6px; }
-.home-rail .empty { padding: 20px 6px; line-height: 1.6; font-size: 11px; }
-.home-rail > .btn, .home-rail-footer .btn { display: flex; justify-content: center; width: 100%; border-radius: 999px; }
-.home-rail-footer, :root[data-theme] a.home-rail-footer { display: flex; align-items: center;
-  justify-content: center; gap: 8px; min-height: 34px; padding: 7px 12px; margin-top: auto;
-  background: var(--accent); color: var(--accent-text); border-radius: 999px; font-size: 11px;
-  text-decoration: none; box-shadow: inset 0 1px 3px rgb(255 255 255 / .2); }
-.home-rail-footer:hover { background: var(--sp-violet-hover); }
 .home-widgets { margin-top: 26px; }
 .home-widgets-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 18px; }
 .home-widgets-head h2 { margin: 0 0 4px; font-size: 16px; font-weight: 550; letter-spacing: -.35px; }
@@ -307,7 +221,6 @@ body.nav-collapsed .nav-foot-actions { justify-content: center; }
   border-radius: var(--radius); box-shadow: var(--shadow-soft); }
 .panel, :root[data-theme] .panel { min-width: 0; }
 .data-scroll { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
-:root[data-theme] .home-rail .card { background: transparent; border: 0; box-shadow: none; border-radius: 0; }
 .card:hover { border-color: var(--sp-border-soft); }
 .card-head { padding: 17px 18px 14px; border-bottom-color: var(--border); }
 .card-head h2 { font-size: 12px; letter-spacing: -.15px; font-weight: 550; }
@@ -399,13 +312,6 @@ th, td { border-bottom-color: var(--border); }
 @media (min-width: 1550px) {
   :root, :root[data-theme] { --nav-w: 216px; }
   body.nav-collapsed { --nav-w: 70px; }
-  .home-layout { grid-template-columns: minmax(0, 1fr) 300px; gap: 38px; }
-  .home-stage { min-height: 650px; padding-inline: 30px; }
-  .home-welcome { padding-top: 22px; }
-  .home-shortcuts { max-width: 570px; margin-top: 58px; }
-  .home-shortcut { min-height: 152px; padding: 17px; }
-  .shortcut-title { font-size: 12.5px; }
-  .shortcut-description { font-size: 12px; }
 }
 @media (max-width: 1250px) {
   :root, :root[data-theme] { --nav-w: 180px; --frame-pad: 30px; }
@@ -418,15 +324,6 @@ th, td { border-bottom-color: var(--border); }
   #topbar { padding-inline: 24px; }
   #topbar .actions > .pill { display: none; }
   #topbar .topbar-search .search { width: 145px; }
-  .home-layout { grid-template-columns: minmax(0, 1fr) 245px; gap: 22px; }
-  .home-stage { min-height: 600px; padding-top: 24px; }
-  .home-welcome h2 { font-size: 36px; }
-  .home-shortcuts { gap: 10px; }
-  .home-shortcut { padding-inline: 11px; }
-  .shortcut-title { font-size: 12px; }
-  .shortcut-description { font-size: 11.5px; }
-  .home-rail { padding-inline: 12px; }
-  .home-rail .agent .age { flex-basis: 100%; margin: 1px 0 0; }
 }
 @media (max-width: 1000px) {
   :root, :root[data-theme] { --nav-w: 164px; --frame-pad: 20px; }
@@ -447,22 +344,12 @@ th, td { border-bottom-color: var(--border); }
   #topbar .actions { gap: 6px; }
   #topbar .btn { padding-inline: 10px; font-size: 10px; }
   .view { padding: 10px 18px 26px; }
-  .home-layout { grid-template-columns: minmax(0, 1fr); gap: 22px; }
-  .home-stage { min-height: 570px; padding-inline: 8px; }
-  .home-shortcuts { max-width: 540px; }
-  .home-shortcut { padding: 14px; }
-  .shortcut-title { font-size: 12.5px; }
-  .shortcut-description { font-size: 12px; }
-  .home-rail { min-height: 230px; padding: 18px; }
-  .home-rail .card { max-height: 340px; }
-  .home-rail .agent .age { flex-basis: auto; margin-left: auto; }
   #status .grp { gap: 7px; }
   #status .grp:last-child > span:last-child { display: none; }
 }
-@media (max-width: 700px) {
-  :root, :root[data-theme] { --nav-w: 60px; --frame-pad: 10px; --frame-radius: 22px; }
-  body { padding-block: 12px; }
-  body.nav-collapsed { --nav-w: 60px; }
+/* Tablet portrait: the nav becomes its icon rail, so the page gets the width. */
+@media (max-width: 900px) {
+  :root, :root[data-theme], body.nav-collapsed { --nav-w: 64px; }
   .brand { height: 60px; min-height: 60px; padding-inline: 0; justify-content: center; }
   #nav .label, #nav .badge, #nav .demo-tag, .nav-section, .nav-profile-copy { display: none; }
   #nav ul { padding-inline: 8px; }
@@ -476,6 +363,11 @@ th, td { border-bottom-color: var(--border); }
   .theme-option { width: 30px; min-height: 32px; padding: 0; gap: 0; font-size: 0; }
   .theme-option .ui-icon { width: 14px; height: 14px; }
   .nav-foot-actions { display: none; }
+}
+@media (max-width: 700px) {
+  :root, :root[data-theme] { --nav-w: 60px; --frame-pad: 10px; --frame-radius: 22px; }
+  body { padding-block: 12px; }
+  body.nav-collapsed { --nav-w: 60px; }
   #topbar { height: 57px; min-height: 57px; padding-inline: 15px; gap: 6px; }
   #topbar .title h1 { font-size: 12px; }
   #topbar .title .sub, #topbar .actions > .ai-toggle { display: none; }
@@ -484,27 +376,6 @@ th, td { border-bottom-color: var(--border); }
   .topbar-search > .ui-icon { width: 12px; height: 12px; }
   #topbar .actions > .btn-primary { height: 29px; padding-inline: 9px; font-size: 9px; }
   .view { padding: 6px 14px 24px; }
-  .home-stage { min-height: 560px; padding: 22px 0 0; }
-  .home-emblem { width: 112px; height: 112px; margin-bottom: 24px; }
-  .home-welcome h2 { font-size: 29px; line-height: 1.2; letter-spacing: -.9px; }
-  .home-welcome p { max-width: 250px; margin-inline: auto; font-size: 11px; }
-  .home-shortcuts { margin-top: 30px; gap: 10px; grid-template-columns: minmax(0, 1fr); max-width: 420px; }
-  .home-shortcut, :root[data-theme] a.home-shortcut { display: grid; grid-template-columns: 40px minmax(0, 1fr);
-    grid-template-rows: auto auto; align-items: center; gap: 4px 13px; min-height: 88px;
-    padding: 14px 16px; border-radius: 15px; }
-  .shortcut-art { grid-row: 1 / 3; width: 38px; height: 38px; margin: 0; }
-  .shortcut-title { font-size: 12.5px; margin-bottom: 0; align-self: end; }
-  .shortcut-description { max-width: none; font-size: 11.5px; align-self: start; }
-  .home-command { padding: 11px; border-radius: 17px; }
-  .home-command input { font-size: 10px; }
-  .home-command-footer { margin-top: 12px; }
-  .command-tool, :root[data-theme] a.command-tool { padding: 6px 8px; font-size: 9px; gap: 5px; }
-  .command-tools { gap: 5px; }
-  .command-hint { font-size: 9px; gap: 5px; }
-  .command-submit { width: 31px; height: 31px; }
-  .home-rail { border-radius: 19px; padding: 15px 12px; }
-  .home-rail-head h2 { font-size: 17px; }
-  .home-layout { margin-bottom: 26px; }
   .grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .card-head { padding-inline: 14px; }
   .card-head h2 { font-size: 11px; }
@@ -535,13 +406,6 @@ th, td { border-bottom-color: var(--border); }
   .view { padding-inline: 10px; }
   #topbar { padding-inline: 10px; }
   .topbar-search { display: none; }
-  .home-welcome h2 { font-size: 25px; }
-  .home-shortcuts { gap: 6px; }
-  .home-shortcut { padding-inline: 7px; }
-  .shortcut-title { font-size: 12.5px; }
-  .shortcut-description { font-size: 11.5px; }
-  .home-command-footer .command-hint { display: none; }
-  .command-tools { flex: 1; }
 }
 @media (max-height: 760px) {
   #nav { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }

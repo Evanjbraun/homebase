@@ -178,8 +178,12 @@ export function render(root, state) {
       : null,
     h("div", { class: "form-actions" }, h("button", { class: "btn btn-primary", type: "submit" }, "Save"), status));
 
-  mount(root, h("div", { class: "topbar" }, h("h1", {}, "Settings")), form, serviceSection(state), briefSection(state),
-    layoutSection(state), notifySection(state));
+  // One column; two on wide screens (AI settings left, the rest right).
+  mount(root, h("div", { class: "topbar" }, h("h1", {}, "Settings")),
+    h("div", { class: "settings-cols" },
+      h("div", { class: "settings-col" }, form),
+      h("div", { class: "settings-col" }, serviceSection(state), briefSection(state),
+        layoutSection(state), notifySection(state))));
 }
 
 // Re-rendering would wipe unsaved edits; the app only re-renders this view on navigation.

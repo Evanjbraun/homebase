@@ -268,6 +268,8 @@ h2.sub { font-size: 16px; margin: 24px 0 10px; }
 .input.model { width: 130px; }
 textarea.input { width: 100%; font-family: ui-monospace, Consolas, monospace; }
 .add-task { display: flex; gap: 8px; margin-bottom: 16px; }
+.add-task .input { min-width: 0; }  /* the input shrinks, the button keeps its size */
+.add-task > .btn { flex: none; }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -277,7 +279,6 @@ tbody th { font-weight: 600; }
 td .pill { white-space: nowrap; }
 .err { color: var(--danger); font-size: 12px; font-weight: 400; max-width: 420px; word-break: break-word; }
 .est { color: var(--warn); font-weight: 600; }
-.switch { display: inline-flex; gap: 6px; align-items: center; }
 
 .form { padding: 4px 20px 20px; max-width: 860px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
@@ -327,7 +328,7 @@ a.pill { text-decoration: none; }
 .detail { padding: 14px 18px; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0 0 8px; font-size: 13px; }
 .facts dt { color: var(--muted); }
-.facts dd { margin: 0; word-break: break-all; }
+.facts dd { margin: 0; }
 .quote h2 { font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
 .quote p { margin: 0; white-space: pre-wrap; background: var(--surface-2); border-radius: 6px; padding: 10px 12px; }
 .st-pill-awaiting_input { color: var(--warn); border-color: var(--warn); }
@@ -715,11 +716,54 @@ tbody td, tbody th { vertical-align: middle; }
 
 /* wide tables scroll inside their panel instead of squeezing columns */
 .table-wrap > table { min-width: 820px; }
-.table-wrap td:nth-child(2) { white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+.after-panel { margin: 10px 4px 0; }
+.table-wrap th, .table-wrap td { padding-inline: 10px; }
+.table-wrap .btn { white-space: nowrap; }
 
-@media (max-width: 1100px) {
-  /* narrow nav: the name stays whole and the demo tag moves to the corner */
+@media (max-width: 1549px) {
+  /* narrower nav: the name stays whole and the demo tag moves to the corner */
   .brand { position: relative; padding: 0 12px 0 16px; gap: 7px; }
   .brand .label { overflow: visible; text-overflow: clip; }
   .demo-tag { position: absolute; top: 10px; right: 10px; font-size: 8.5px; padding: 0 4px; letter-spacing: 0; }
+}
+
+/* Analytics: numbers never wrap mid-value; a table too wide for its panel scrolls, and
+   the breakdown tables stack once two no longer fit side by side. */
+table.data th, table.data td { white-space: nowrap; }
+.grid-2.breakdowns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.breakdowns .panel { height: auto; min-height: 0; }  /* side by side, the row still evens them out */
+.hint code, p code { overflow-wrap: anywhere; }
+
+/* Settings: one column; two on wide screens. */
+.settings-cols { display: grid; gap: 16px; align-items: start; }
+.settings-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (min-width: 1500px) {
+  .settings-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .settings-cols .form { max-width: none; }
+}
+
+/* Tables with controls (Jobs) stack each row into a labelled block when the columns
+   would no longer fit, instead of hiding them off the edge. */
+@media (max-width: 1200px) {
+  .table-wrap > table.stack-table { min-width: 0; }
+  .stack-table, .stack-table tbody { display: block; }
+  .stack-table thead { display: none; }
+  .stack-table tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px 22px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .stack-table tr:last-child { border-bottom: 0; }
+  .stack-table.runs-table tr { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px 20px; padding: 13px 20px; }
+  .table-wrap .stack-table th, .table-wrap .stack-table td { display: flex; flex-direction: column;
+    align-items: flex-start; gap: 6px; min-width: 0; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .stack-table tbody th[scope="row"] { grid-column: 1 / -1; font-size: 14px; }
+  .stack-table td[data-label]::before { content: attr(data-label); color: var(--dim); font-size: 10px;
+    font-weight: 500; text-transform: uppercase; letter-spacing: .06em; }
+  .stack-table td:empty { display: none; }
+  .stack-table td .input { width: 100%; }
+  .stack-table td.row-action { align-self: end; }
+  .stack-table td.err { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) {
+  .stack-table tr, .stack-table.runs-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 16px; }
+  .stack-table td:has(.input) { grid-column: 1 / -1; }
 }

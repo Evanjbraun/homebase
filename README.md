@@ -104,9 +104,8 @@ Data lives in `%APPDATA%\homebase` on Windows and `~/.homebase` elsewhere: `home
 
 Homebase opens in a soft light theme with rounded panels, local Lucide outline icons,
 and a pale blue-to-white background. The **Light / Dark** control in the sidebar remembers your choice.
-The home screen keeps agent sessions beside the welcome area, with your other cards
-below. Its search box searches inbox messages and accepts page shortcuts such as
-`/agents` and `/tasks`.
+The home screen is your cards, agent sessions included; pick and order them under
+**Customize** (Settings).
 
 Images live in `homebase/static/image/` and are served at `/image/`. The brand and
 Lucide icon sprite stay native SVG. Lucide's license and attribution are bundled there.
