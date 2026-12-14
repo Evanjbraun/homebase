@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.db
+*.db-wal
+*.db-shm
+.env
+build/
+dist/
+
+# Personal notes and specs: kept local, never committed
+docs/SPEC.md
+private/

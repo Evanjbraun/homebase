@@ -1,0 +1,13 @@
+[
+ {"id": "9001", "reason": "comment", "unread": true, "updated_at": "2026-12-07T13:00:00Z",
+  "subject": {"title": "Flaky test in payments", "type": "Issue",
+              "url": "https://api.github.com/repos/acme/payments/issues/12"},
+  "repository": {"full_name": "acme/payments", "html_url": "https://github.com/acme/payments"}},
+ {"id": "9002", "reason": "review_requested", "unread": true, "updated_at": "2026-12-07T15:00:00Z",
+  "subject": {"title": "Add rate limiter", "type": "PullRequest",
+              "url": "https://api.github.com/repos/acme/api/pulls/482"},
+  "repository": {"full_name": "acme/api", "html_url": "https://github.com/acme/api"}},
+ {"id": "9003", "reason": "subscribed", "unread": true, "updated_at": "2026-12-07T11:00:00Z",
+  "subject": {"title": "v2.4.0", "type": "Release", "url": "https://api.github.com/repos/acme/sdk/releases/1"},
+  "repository": {"full_name": "acme/sdk", "html_url": "https://github.com/acme/sdk"}}
+]

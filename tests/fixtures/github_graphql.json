@@ -1,0 +1,54 @@
+{
+ "data": {
+  "viewer": {"login": "me-dev"},
+  "reviewRequests": {"nodes": [
+   {"number": 482, "title": "Add rate limiter", "url": "https://github.com/acme/api/pull/482",
+    "updatedAt": "2026-12-07T15:00:00Z", "isDraft": false, "bodyText": "Adds a token bucket.",
+    "author": {"login": "octo-dev"}, "repository": {"nameWithOwner": "acme/api"},
+    "commits": {"nodes": [{"commit": {"oid": "aaa111", "committedDate": "2026-12-07T14:50:00Z",
+      "statusCheckRollup": {"state": "PENDING", "contexts": {"totalCount": 1, "nodes": []}}}}]}}
+  ]},
+  "mine": {"nodes": [
+   {"number": 1290, "title": "Migrate to new auth client", "url": "https://github.com/acme/web/pull/1290",
+    "updatedAt": "2026-12-07T15:26:57Z", "isDraft": false, "bodyText": "",
+    "author": {"login": "me-dev"}, "repository": {"nameWithOwner": "acme/web"},
+    "commits": {"nodes": [{"commit": {"oid": "bbb222", "committedDate": "2026-12-07T15:26:38Z",
+      "statusCheckRollup": {"state": "FAILURE", "contexts": {"totalCount": 4, "nodes": [
+        {"__typename": "CheckRun", "name": "e2e-chrome", "conclusion": "FAILURE", "status": "COMPLETED"},
+        {"__typename": "CheckRun", "name": "e2e-chrome", "conclusion": "FAILURE", "status": "COMPLETED"},
+        {"__typename": "CheckRun", "name": "unit", "conclusion": "SUCCESS", "status": "COMPLETED"},
+        {"__typename": "StatusContext", "context": "ci/lint", "state": "ERROR"},
+        {"__typename": "CheckRun", "name": "scan", "conclusion": "NEUTRAL", "status": "COMPLETED"}
+      ]}}}}]}},
+   {"number": 7, "title": "Green PR", "url": "https://github.com/acme/web/pull/7",
+    "updatedAt": "2026-12-06T10:00:00Z", "isDraft": false, "bodyText": "",
+    "author": {"login": "me-dev"}, "repository": {"nameWithOwner": "acme/web"},
+    "commits": {"nodes": [{"commit": {"oid": "ccc333", "committedDate": "2026-12-06T09:00:00Z",
+      "statusCheckRollup": {"state": "SUCCESS", "contexts": {"totalCount": 1, "nodes": []}}}}]}},
+   {"number": 8, "title": "No checks", "url": "https://github.com/acme/web/pull/8",
+    "updatedAt": "2026-12-06T10:00:00Z", "isDraft": true, "bodyText": "",
+    "author": {"login": "me-dev"}, "repository": {"nameWithOwner": "acme/web"},
+    "commits": {"nodes": [{"commit": {"oid": "ddd444", "committedDate": "2026-12-06T09:00:00Z",
+      "statusCheckRollup": null}}]}}
+  ]},
+  "assigned": {"nodes": [
+   {"number": 482, "title": "Add rate limiter", "url": "https://github.com/acme/api/pull/482",
+    "updatedAt": "2026-12-07T15:00:00Z", "isDraft": false, "bodyText": "",
+    "author": {"login": "octo-dev"}, "repository": {"nameWithOwner": "acme/api"},
+    "commits": {"nodes": []}},
+   {"number": 55, "title": "Bump deps", "url": "https://github.com/acme/infra/pull/55",
+    "updatedAt": "2026-12-05T10:00:00Z", "isDraft": false, "bodyText": "Routine bump.",
+    "author": {"login": "bot"}, "repository": {"nameWithOwner": "acme/infra"},
+    "commits": {"nodes": []}}
+  ]},
+  "mentions": {"nodes": [
+   {"__typename": "Issue", "number": 77, "title": "Staging deploy role lost s3:PutObject",
+    "url": "https://github.com/acme/infra/issues/77", "updatedAt": "2026-12-07T12:00:00Z",
+    "bodyText": "@me-dev do you know why?", "author": {"login": "sam-r"},
+    "repository": {"nameWithOwner": "acme/infra"}},
+   {"__typename": "PullRequest", "number": 482, "title": "Add rate limiter",
+    "url": "https://github.com/acme/api/pull/482", "updatedAt": "2026-12-07T15:00:00Z",
+    "bodyText": "", "author": {"login": "octo-dev"}, "repository": {"nameWithOwner": "acme/api"}}
+  ]}
+ }
+}
