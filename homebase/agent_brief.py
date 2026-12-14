@@ -109,20 +109,20 @@ def _setup(conn: sqlite3.Connection, config: Config, settings: RuntimeSettings) 
     if facts.get("gh"):
         sec.bullets.append("gh logged in as: " + ", ".join(facts["gh"][:4]))
     on = {r["id"] for r in conn.execute("SELECT id FROM connectors WHERE enabled = 1")}
-    read = sorted(
-        {
-            pretty_server(server)
-            for r in conn.execute("SELECT name, servers FROM collector_sources")
-            if PREFIX + r["name"] in on
-            for server in json.loads(r["servers"])
-        }
-    )
+    read = {
+        server
+        for r in conn.execute("SELECT name, servers FROM collector_sources")
+        if PREFIX + r["name"] in on
+        for server in json.loads(r["servers"])
+    }
     if read:
-        sec.bullets.append("Claude connectors Homebase reads: " + ", ".join(read))
-    broken = [
+        names = sorted(pretty_server(s) for s in read)
+        sec.bullets.append("Claude connectors Homebase reads: " + ", ".join(names))
+    broken = [  # a connector never signed in to is the user's choice, unless Homebase reads it
         f"{pretty_server(s['name'])} ({s['status']})"
         for s in list_servers(conn)
-        if s["status"] in ("needs-auth", "failed", "missing-env")
+        if s["status"] in ("failed", "missing-env")
+        or (s["status"] != "connected" and s["name"] in read)
     ]
     if broken:
         sec.bullets.append("Connectors needing sign-in or a fix: " + ", ".join(broken))

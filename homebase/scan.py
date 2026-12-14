@@ -25,12 +25,13 @@ from typing import Any
 from . import mcp_config
 from .brain.cheap import CHEAP_MODEL
 from .brain.providers.base import AgentRun, ProviderError
-from .brain.providers.claude_cli import MCP_WAIT_S, mcp_wait_env
+from .brain.providers.claude_cli import MCP_WAIT_S, mcp_wait_env, tool_prefix
 from .collector import (
     _TOOL_RE,
     classify_tool,
     group_by_server,
     note_for,
+    pretty_server,
     remember_run,
     server_origin,
     server_statuses,
@@ -43,7 +44,9 @@ from .mcp_config import FoundServer, Prepared, load, prepare
 
 WAIT_S = MCP_WAIT_S
 DISCOVER_MAX_USD = 0.25
-MARK = {"connected": "✓", "pending": "…", "needs-auth": "!", "missing-env": "!"}
+MARK = {"connected": "✓", "pending": "…", "missing-env": "!"}
+# Not signed in, or turned off in Claude: the user's choice. Listed, never a failure.
+OFF = {"needs-auth": "Not signed in", "disabled": "Turned off in Claude"}
 DISCOVER_SYSTEM = (
     "You are checking which tools are available to you. Do not call any tool. "
     "Return the exact name of every tool you have whose name starts with mcp__, in the "
@@ -148,12 +151,18 @@ class ScanReport:
 
     @property
     def not_ready(self) -> list[ServerReport]:
-        return [s for s in self.servers if not s.ready]
+        """Servers that should work but don't: still connecting, failed, missing a secret."""
+        return [s for s in self.servers if not s.ready and s.status not in OFF]
+
+    @property
+    def off(self) -> list[ServerReport]:
+        return [s for s in self.servers if s.status in OFF]
 
     @property
     def exit_code(self) -> int:
-        """0: every server is connected. 1: no MCP tools loaded (or the scan failed).
-        2: some tools loaded, but at least one server isn't usable yet."""
+        """0: every server that should work is connected (signed-out and turned-off ones
+        don't count). 1: no MCP tools loaded (or the scan failed). 2: some tools loaded,
+        but a server that should work doesn't, or mcp.json has a bad entry."""
         if self.error or not self.tools:
             return 1
         return 2 if self.not_ready or self.config_errors else 0
@@ -196,10 +205,11 @@ def build_report(
         origin = server_origin(name, homebase)
         report.servers.append(ServerReport(name, status, origin, tools, note))
     for name, missing in sorted(mcp.missing.items()):
-        note = note_for("missing-env", name, wait_s, missing)
-        report.servers.append(ServerReport(name, "missing-env", "Homebase mcp.json", note=note))
-    visible = set(statuses) | homebase
-    report.hidden = [f for f in found if f.name not in visible]
+        key = tool_prefix(name)
+        note = note_for("missing-env", key, wait_s, missing)
+        report.servers.append(ServerReport(key, "missing-env", "Homebase mcp.json", note=note))
+    visible = set(statuses) | {tool_prefix(n) for n in homebase}
+    report.hidden = [f for f in found if tool_prefix(f.name) not in visible]
     return report
 
 
@@ -249,14 +259,24 @@ def report_lines(report: ScanReport) -> list[str]:
         lines.append(f"! The scan couldn't run: {report.error}")
     if report.servers:
         lines.append("MCP servers the collector can see:")
-        for s in report.servers:
-            c = s.counts()
-            what = f"{len(s.tools)} tools ({c['read']} read)" if s.tools else s.status
-            lines.append(f"  {MARK.get(s.status, '✗')} {s.name:<34} {what:<24} {s.origin}")
-            if s.note:
-                lines.append(f"      {s.note}")
+    for s in report.servers:
+        if s.status in OFF:
+            continue  # summed up below, one line per kind
+        c = s.counts()
+        what = f"{len(s.tools)} tools ({c['read']} read)" if s.tools else s.status
+        lines.append(f"  {MARK.get(s.status, '✗')} {s.name:<34} {what:<24} {s.origin}")
+        if s.note:
+            lines.append(f"      {s.note}")
     for e in report.config_errors:
         lines.append(f"  ✗ mcp.json entry skipped by the CLI: {e}")
+    for status, label in OFF.items():
+        names = [pretty_server(s.name) for s in report.off if s.status == status]
+        if names:
+            lines.append(f"  - {label} (not counted): {', '.join(names)}")
+    if any(s.status == "needs-auth" for s in report.off):
+        lines.append(
+            "    To use one, sign in: claude.ai → Settings → Connectors, or `/mcp` in claude."
+        )
     if report.hidden:
         lines += [
             "",

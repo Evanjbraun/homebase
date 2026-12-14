@@ -118,13 +118,19 @@ it actually has, so a server that connected late still counts; only names on ser
 CLI reported are kept.
 
 It prints the account content goes to, every server with its status and what to do
-(`pending`: scan again or wait longer; `needs-auth`: reconnect it in claude.ai, or `/mcp`
-in Claude Code; `missing-env`: a `${VAR}` that isn't set), the servers hidden by
-isolation, and each tool as **read**, **refused** (a write word), or **unknown** (used
-only if you name it). It **fails loudly**: when anything isn't usable it ends with a
-`FAILED:` block on stderr naming every pending, needs-sign-in, failed, or hidden server
-and what to do. Exit code: **0** every server connected, **1** no MCP tools loaded (or
-the scan failed), **2** some tools loaded but a server isn't ready.
+(`pending`: scan again or wait longer; `failed`: check its command or URL; `missing-env`:
+a `${VAR}` that isn't set), the servers hidden by isolation, and each tool as **read**,
+**refused** (a write word), or **unknown** (used only if you name it). Connectors you
+never signed in to (`needs-auth`) or turned off in Claude (`disabled`) are your choice,
+not failures: they're summed up in one line each and don't change the exit code. It
+**fails loudly**: when a server that should work doesn't, it ends with a `FAILED:` block
+on stderr naming each one and what to do. Exit code: **0** every server that should work
+is connected, **1** no MCP tools loaded (or the scan failed), **2** some tools loaded but
+a pending, failed, or missing-secret server (or a bad mcp.json entry) needs a look.
+
+Servers are named the way their tools are: the CLI lists `claude.ai Google Calendar`, but
+its tools are `mcp__claude_ai_Google_Calendar__...`, so Homebase uses
+`claude_ai_Google_Calendar` everywhere (sources' `servers` too).
 
 **How the allowlist is built (plain code):** every tool the CLI loaded from a listed
 server **whose name says it only reads** (`get`, `list`, `search`, `read`, `fetch`, `find`,

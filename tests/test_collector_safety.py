@@ -213,7 +213,9 @@ def test_cli_gets_resolved_servers_in_its_private_run_folder(tmp_path: Path) -> 
     _run_agent(binary, mcp_servers=servers)
     rec = json.loads((tmp_path / "argv.json").read_text())
     path = rec["argv"][rec["argv"].index("--mcp-config") + 1]
-    assert Path(path).parent == Path(rec["cwd"]) and Path(path).name == "homebase-mcp.json"
+    # resolve(): on macOS the temp dir is /var/... but the child sees /private/var/...
+    assert Path(path).parent.resolve() == Path(rec["cwd"]).resolve()
+    assert Path(path).name == "homebase-mcp.json"
     assert json.loads(rec["mcp"]) == {"mcpServers": servers}
     assert not Path(path).exists()  # removed with the run folder
     assert rec["nonblocking"] == "false"  # every agent run waits for MCP servers

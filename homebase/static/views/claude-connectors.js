@@ -12,12 +12,15 @@ export const rerender = () => document.dispatchEvent(new CustomEvent("homebase:r
 const STATUS = {
   connected: ["pill-ok", "Connected"],
   pending: ["pill-warn", "Still connecting"],
-  "needs-auth": ["pill-warn", "Needs sign-in"],
+  "needs-auth": ["pill-muted", "Not signed in"],
   failed: ["pill-bad", "Failed"],
   disabled: ["pill-muted", "Disabled in Claude"],
   "missing-env": ["pill-warn", "Missing secret"],
   unknown: ["pill-muted", "Not checked"],
 };
+
+// Not signed in, or turned off in Claude: the user's choice, never counted as a failure.
+const OFF = new Set(["needs-auth", "disabled"]);
 
 export function statusPill(status) {
   const [cls, label] = STATUS[status] || ["pill-bad", status];
@@ -47,11 +50,15 @@ export async function scan(onDone) {
   rerender();
   try {
     const r = await api("POST", "/api/collector/scan");
-    const waiting = r.servers.filter((s) => s.status !== "connected");
+    const count = (pred) => r.servers.filter(pred).length;
+    const connected = count((s) => s.status === "connected");
+    const off = count((s) => OFF.has(s.status));
+    const broken = r.servers.length - connected - off;
     ui.scanNote = r.error
       ? { text: `The scan couldn't run: ${r.error}`, bad: true }
-      : { text: `Found ${r.servers.length} connector${r.servers.length === 1 ? "" : "s"}`
-          + (waiting.length ? `; ${waiting.length} not ready yet (see each one below).` : ", all connected."),
+      : { text: `${connected} connected`
+          + (broken ? `, ${broken} not working yet (see each one below)` : "")
+          + (off ? `, ${off} not signed in or turned off` : "") + ".",
         bad: r.exit_code === 1 };
   } catch (err) {
     ui.scanNote = { text: err.message, bad: true };
@@ -166,7 +173,8 @@ function serverRow(view, sv) {
       h("div", { class: "server-title" }, h("strong", {}, sv.label), statusPill(sv.status)),
       h("p", { class: "hint" }, detail.join(" · ")),
       src && sv.on ? h("p", { class: "hint" }, `Looks for: ${src.look_for}`) : null,
-      sv.note && sv.status !== "connected" ? h("p", { class: "note-warn" }, sv.note) : null,
+      sv.note && sv.status !== "connected"
+        ? h("p", { class: OFF.has(sv.status) && !sv.on ? "hint" : "note-warn" }, sv.note) : null,
       src?.health_msg && sv.on && src.health !== "ok" ? h("p", { class: "err" }, src.health_msg) : null,
       resultLine(result),
       editing ? sourceEditor(view, ui.editing) : null),

@@ -136,7 +136,7 @@ def _report() -> ScanReport:
             ServerReport("claude_ai_Slack", "connected", "claude.ai connector",
                          ["mcp__claude_ai_Slack__slack_search_messages"]),
             ServerReport("claude_ai_Jira", "needs-auth", "claude.ai connector", [],
-                         "claude_ai_Jira needs sign-in."),
+                         "Jira isn't signed in."),
         ]
     )  # fmt: skip
 
@@ -195,7 +195,7 @@ def test_wizard_saves_chosen_connectors_and_github_host(tmp_path: Path) -> None:
     assert not (tmp_path / "config.toml").exists()  # config.toml is yours alone
     text = "\n".join(out)
     assert "content they read goes to claude.ai (max) as me@x.dev" in text
-    assert "claude_ai_Jira needs sign-in." in text  # not-ready servers are listed
+    assert "Not signed in (not counted): Jira" in text  # listed, but not as a failure
     brief = (tmp_path / "agents.md").read_text(encoding="utf-8")
     assert "ghe.corp.com" in brief and "Slack" in brief  # the agent brief knows the setup
 

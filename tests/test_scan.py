@@ -9,10 +9,10 @@ from typing import Any
 
 from homebase.brain.providers.base import AgentRun, ProviderError, ProviderResult, Usage
 from homebase.brain.providers.fake import FakeProvider
-from homebase.collector import known_tools, list_servers
+from homebase.collector import known_tools, list_servers, upsert_server
 from homebase.db import open_db
 from homebase.mcp_config import FoundServer, Prepared
-from homebase.scan import build_report, merge_listed, scan
+from homebase.scan import build_report, merge_listed, report_lines, scan
 
 SLACK = "mcp__claude_ai_Slack__slack_search_messages"
 GMAIL = "mcp__claude_ai_Gmail__search_threads"
@@ -70,6 +70,32 @@ def test_report_lists_every_server_that_isnt_ready() -> None:
     assert sorted(t["verdict"] for t in slack["tools"]) == ["read", "write"]
 
 
+def test_signed_out_and_turned_off_servers_are_not_failures() -> None:
+    servers = {"claude_ai_Slack": "connected", "claude_ai_Gmail": "needs-auth",
+               "claude_ai_Google_Drive": "needs-auth", "claude_ai_Asana": "disabled"}  # fmt: skip
+    report = build_report(_run([SLACK], servers), Prepared(), set(), [])
+    assert report.exit_code == 0 and report.not_ready == []
+    assert [s.name for s in report.off] == [
+        "claude_ai_Asana",
+        "claude_ai_Gmail",
+        "claude_ai_Google_Drive",
+    ]
+    text = "\n".join(report_lines(report))
+    assert "Not signed in (not counted): Gmail, Google Drive" in text
+    assert "Turned off in Claude (not counted): Asana" in text
+    assert "claude_ai_Gmail" not in text  # one summary line, not a row per connector
+
+
+def test_mcp_json_names_match_by_tool_prefix() -> None:
+    run = _run(["mcp__my_files__list_files"], {"my_files": "connected"})
+    found = [FoundServer("user:my.files", "my.files", "Claude Code (user)", "~/.claude.json", {})]
+    mcp = Prepared(missing={"team notes": ["HB_TEAM_NOTES_TOKEN"]})
+    report = build_report(run, mcp, {"my.files", "team notes"}, found)
+    by = {s.name: s for s in report.servers}
+    assert by["my_files"].origin == "Homebase mcp.json" and "team_notes" in by
+    assert report.hidden == []  # visible under its tool prefix
+
+
 def test_exit_codes() -> None:
     ok = build_report(_run([SLACK], {"claude_ai_Slack": "connected"}), Prepared(), set(), [])
     assert ok.exit_code == 0
@@ -77,6 +103,16 @@ def test_exit_codes() -> None:
     assert none.exit_code == 1  # no MCP tools loaded: non-zero
     failed = build_report(None, Prepared(), set(), [], error="failed: boom")
     assert failed.exit_code == 1
+
+
+def test_migration_clears_rows_saved_under_display_names(tmp_path: Path) -> None:
+    conn = open_db(tmp_path / "t.db")
+    upsert_server(conn, "claude.ai Gmail", status="connected")  # the duplicate
+    upsert_server(conn, "claude_ai_Gmail", status="connected", tools=[GMAIL])
+    upsert_server(conn, "my-srv", status="connected")
+    sql = Path(__file__).parent.parent / "homebase" / "migrations" / "008_server_names.sql"
+    conn.executescript(sql.read_text(encoding="utf-8"))
+    assert [s["name"] for s in list_servers(conn)] == ["claude_ai_Gmail", "my-srv"]
 
 
 class Discovering(FakeProvider):

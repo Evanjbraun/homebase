@@ -96,6 +96,22 @@ def test_notes_over_the_limit_are_refused_and_the_file_kept(tmp_path: Path) -> N
     assert " ".join(["w"] * 300) in path.read_text()  # your text is never cut or lost
 
 
+def test_signed_out_connectors_are_listed_only_when_homebase_reads_them(tmp_path: Path) -> None:
+    from homebase.collector import save_source, upsert_server
+    from homebase.store import set_connector_enabled
+
+    config, conn, settings = _env(tmp_path)
+    c = conn  # type: ignore[assignment]
+    for name, status in (("claude_ai_Gmail", "needs-auth"), ("claude_ai_Jira", "needs-auth"),
+                         ("local", "failed"), ("claude_ai_Slack", "connected")):  # fmt: skip
+        upsert_server(c, name, status=status)
+    save_source(c, {"name": "jira", "servers": ["claude_ai_Jira"], "look_for": "tickets"})
+    set_connector_enabled(c, "agent:jira", True)
+    text = agent_brief.refresh(c, config, settings).text  # type: ignore[arg-type]
+    assert "Jira (needs-auth)" in text and "local (failed)" in text
+    assert "Gmail" not in text  # never signed in, and nothing reads it
+
+
 def test_unchanged_content_is_not_rewritten(tmp_path: Path) -> None:
     config, conn, settings = _env(tmp_path)
     first = agent_brief.refresh(conn, config, settings)  # type: ignore[arg-type]

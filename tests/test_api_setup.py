@@ -214,11 +214,12 @@ def test_scan_reports_keeps_servers_and_records_usage(client: TestClient) -> Non
     report = r.json()
     by = {s["name"]: s for s in report["servers"]}
     assert by["claude_ai_Slack"]["status"] == "connected"  # connected after the first event
-    assert by["claude_ai_Jira"]["status"] == "needs-auth" and report["exit_code"] == 2
+    assert by["claude_ai_Jira"]["status"] == "needs-auth"
+    assert report["exit_code"] == 0  # not signed in to Jira: the user's choice, not a failure
     assert report["hidden"][0]["name"] == "github"
     servers = {s["name"]: s for s in client.get("/api/collector").json()["servers"]}
     assert servers["claude_ai_Slack"]["counts"]["read"] == 1  # kept for the Connectors page
-    assert "Reconnect it in claude.ai" in servers["claude_ai_Jira"]["note"]
+    assert "connect it in claude.ai" in servers["claude_ai_Jira"]["note"]
     row = (
         _conn(client)
         .execute("SELECT provider, model FROM usage_events WHERE feature = 'scan'")

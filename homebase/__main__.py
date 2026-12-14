@@ -155,7 +155,8 @@ def doctor(args: argparse.Namespace) -> int:
 
 def tools(args: argparse.Namespace) -> int:
     """List the MCP tools the agent collector can use, and fail loudly when it can't.
-    Exit 0: every server connected. 1: no MCP tools loaded. 2: some servers aren't ready."""
+    Exit 0: every server that should work is connected (signed-out ones don't count).
+    1: no MCP tools loaded. 2: a pending, failed, or missing-secret server."""
     import asyncio
 
     from .accounts import claude_account
@@ -182,7 +183,8 @@ def tools(args: argparse.Namespace) -> int:
         print(line)
     print(flush=True)
     if report.exit_code == 0:
-        print(f"OK: {len(report.tools)} tools loaded from {len(report.servers)} server(s).")
+        connected = sum(s.ready for s in report.servers)
+        print(f"OK: {len(report.tools)} tools loaded from {connected} server(s).")
         return 0
     # Fail loudly, on stderr, naming every server that isn't usable and what to do.
     err = sys.stderr

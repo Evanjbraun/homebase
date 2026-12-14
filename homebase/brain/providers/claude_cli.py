@@ -91,11 +91,35 @@ def init_errors(jsonl: str) -> list[str]:
     return []
 
 
+def tool_prefix(server: str) -> str:
+    """The name the CLI gives a server inside its tool names. Its server list shows
+    `claude.ai Google Calendar`; its tools are `mcp__claude_ai_Google_Calendar__...`."""
+    out = re.sub(r"[^A-Za-z0-9_-]", "_", server)
+    if server.startswith("claude.ai "):
+        out = re.sub(r"_+", "_", out).strip("_")
+    return out
+
+
+def _loose(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def server_key(server: str, prefixes: set[str]) -> str:
+    """`server`'s tool prefix. Where a loaded tool's prefix matches it loosely, that
+    prefix wins, so a connected server is always one entry, even if the CLI's naming
+    rule changes."""
+    key = tool_prefix(server)
+    if key in prefixes:
+        return key
+    return next((p for p in sorted(prefixes) if _loose(p) == _loose(server)), key)
+
+
 def parse_stream(
     jsonl: str,
 ) -> tuple[dict[str, Any] | None, list[ToolCall], list[str] | None, dict[str, str]]:
     """Fold `claude -p --output-format stream-json --verbose` into
-    (final result object, tool calls, tools the CLI loaded, MCP server statuses)."""
+    (final result object, tool calls, tools the CLI loaded, MCP server statuses).
+    Statuses are keyed by tool prefix (see tool_prefix), the name used everywhere else."""
     final: dict[str, Any] | None = None
     calls: dict[str, ToolCall] = {}
     order: list[str] = []
@@ -128,6 +152,10 @@ def parse_stream(
                     calls[block["tool_use_id"]].ok = not block.get("is_error", False)
         elif t == "result":
             final = ev
+    prefixes = {
+        x.split("__")[1] for x in tools or [] if x.startswith("mcp__") and x.count("__") >= 2
+    }
+    servers = {server_key(name, prefixes): status for name, status in servers.items()}
     return final, [calls[i] for i in order], tools, servers
 
 

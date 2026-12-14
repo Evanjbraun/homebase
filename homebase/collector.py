@@ -37,7 +37,7 @@ from . import store
 from .brain.annotate import Judgment, suggest_tasks, write_annotation
 from .brain.context import BrainContext, load_prompt
 from .brain.providers.base import AgentRun, ProviderError
-from .brain.providers.claude_cli import MCP_WAIT_S
+from .brain.providers.claude_cli import MCP_WAIT_S, tool_prefix
 from .brain.rules import RULES_PROVIDER, judge
 from .brain.schemas import COLLECT_SCHEMA, ITEM_KINDS, CollectedItem, CollectResult
 from .connectors.base import ConnectorHealth, HealthState, RawItem
@@ -154,7 +154,7 @@ def resolve_tools(source: CollectorSource, known: list[str] | None) -> list[str]
 CONNECTOR_PREFIX = "claude_ai_"
 NOT_READY_HELP = {
     "pending": "didn't finish connecting within {wait}s. Scan again, or wait longer (--wait 60).",
-    "needs-auth": "needs sign-in. {signin}",
+    "needs-auth": "isn't signed in. {signin}",
     "failed": "failed to start or connect. Check its command or URL, or `claude mcp list`.",
     "disabled": "is disabled in your Claude settings.",
     "missing-env": "needs {vars}: set it in Homebase's environment, or import the server "
@@ -163,7 +163,8 @@ NOT_READY_HELP = {
 
 
 def server_origin(name: str, homebase: set[str]) -> str:
-    if name in homebase:
+    """`name` is a tool prefix; `homebase` holds mcp.json's names as written."""
+    if name in {tool_prefix(h) for h in homebase}:
         return "Homebase mcp.json"
     if name.startswith(CONNECTOR_PREFIX):
         return "claude.ai connector"
@@ -174,7 +175,7 @@ def note_for(
     status: str, name: str, wait_s: float = MCP_WAIT_S, missing: list[str] | None = None
 ) -> str:
     signin = (
-        "Reconnect it in claude.ai → Settings → Connectors."
+        "To use it, connect it in claude.ai → Settings → Connectors."
         if name.startswith(CONNECTOR_PREFIX)
         else "Run `claude`, then `/mcp`, and sign in to it."
     )

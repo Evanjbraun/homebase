@@ -419,8 +419,29 @@ def test_claude_agent_run_is_read_only(tmp_path: Path) -> None:
         (SLACK_TOOLS[0], True),
         ("mcp__claude_ai_Slack__slack_send_message", False),
     ]
-    assert run.mcp_servers == {"claude.ai Slack": "connected"}
+    assert run.mcp_servers == {"claude_ai_Slack": "connected"}  # keyed like its tools
     assert run.result.parsed == {"sources": []} and run.result.usage.cost_usd == 0.01
+
+
+def test_server_statuses_use_the_name_in_tool_names() -> None:
+    init = {
+        "type": "system",
+        "subtype": "init",
+        "tools": ["mcp__claude_ai_Google_Calendar__list_events", "mcp__my-srv__get_x"],
+        "mcp_servers": [
+            {"name": "claude.ai Google Calendar", "status": "connected"},
+            {"name": "claude.ai Gmail", "status": "needs-auth"},  # no tools: naming rule
+            {"name": "My Srv", "status": "connected"},  # tools say my-srv: they win
+            {"name": "local.files", "status": "pending"},
+        ],
+    }
+    _, _, _, servers = claude_cli.parse_stream(json.dumps(init))
+    assert servers == {
+        "claude_ai_Google_Calendar": "connected",
+        "claude_ai_Gmail": "needs-auth",
+        "my-srv": "connected",
+        "local_files": "pending",
+    }
 
 
 def test_claude_agent_discards_results_if_an_unlisted_tool_ran(tmp_path: Path) -> None:
