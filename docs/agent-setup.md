@@ -15,6 +15,10 @@ connected to Claude, and can start their coding agents on it. Work through the s
 order. Run the commands yourself. Where a step says **Ask**, ask and wait for the answer.
 When something fails, say what failed and how to fix it; don't skip ahead.
 
+If your user asked you to clone the repository first: you don't need the clone to install.
+Install from GitHub as in step 2. The clone is only for working on the code (see
+[AGENTS.md](../AGENTS.md)).
+
 ## Ground rules
 
 - Never read, print, or copy tokens, passwords, keyring entries, or Claude/Codex credential

@@ -33,8 +33,9 @@ An open-source, local-first assistant and action center. One homepage shows what
 
 > Set up Homebase for me. Follow https://raw.githubusercontent.com/Evanjbraun/homebase/main/docs/agent-setup.md
 
-It checks what you have, installs Homebase, scans your Claude connectors, and hands you the
-Setup page. It asks before installing anything or starting anything at login, and leaves
+Telling it to clone this repository and set it up works too: `AGENTS.md` and `CLAUDE.md`
+point it to the same guide. It checks what you have, installs Homebase, scans your Claude
+connectors, and hands you the Setup page. It asks before installing anything or starting anything at login, and leaves
 which accounts to read to you. The steps it follows are in
 [docs/agent-setup.md](docs/agent-setup.md). To do it by hand instead:
 
