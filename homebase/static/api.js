@@ -11,7 +11,11 @@ export async function api(method, path, body) {
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(await errorText(res, `${method} ${path}: ${res.status}`));
+  if (!res.ok) {
+    const err = new Error(await errorText(res, `${method} ${path}: ${res.status}`));
+    err.status = res.status;
+    throw err;
+  }
   return res.json();
 }
 

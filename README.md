@@ -2,7 +2,7 @@
 
 An open-source, local-first assistant and action center. One homepage shows what needs your attention across Slack, Teams, Outlook, GitHub, your calendar, company announcements, and your own Claude Code / Codex terminals. AI work runs on **your own** Claude or ChatGPT subscription through the official `claude` / `codex` CLI. Your work tools come in through the **Claude connectors you already have**: switch them on, no app registrations.
 
-**Scope.** Homebase gathers, sorts, shows, and stores. A cheap model (Haiku by default) only collects what's new, judges what needs you, and summarizes it. The work itself (reviewing a PR, fixing a build, replying to someone) is yours to do, with your own Claude Code or Codex agents; Homebase shows those agents too, and can start one in any folder.
+**Scope.** Homebase gathers, sorts, shows, and stores. A cheap model (Haiku by default) only collects what's new, judges what needs you, and summarizes it. The work itself (reviewing a PR, fixing a build, replying to someone) is done by your own Claude Code or Codex agents. Homebase shows those agents, and **Suggested next steps** at the top of Home starts one on a task with one click, in a session you watch.
 
 ![Homebase home in demo mode](docs/screenshots/home.png)
 
@@ -25,8 +25,18 @@ An open-source, local-first assistant and action center. One homepage shows what
 | **News card**: 20 applied-AI sources (feeds and sitemaps), 7-day look-back, a cheap zero-tool AI filter, links only, New / opened state | ✅ done |
 | **Agent collector**: one read-only `claude -p` run reads your own MCP tools (claude.ai connectors or local servers), only what's new since the last run (24 h max), and suggests Action Items | ✅ done (fixture-tested) |
 | **Setup**: Setup page and `homebase setup`, Claude connectors with on/off switches, MCP import, GitHub Enterprise, login service, `agents.md` brief | ✅ done (fixture-tested) |
+| **Suggested next steps**: one-click handoffs to your own agent (make requested changes, fix the build, prep a review, investigate, draft a reply), in a PR worktree, stopping before push | ✅ done (fixture-tested) |
 
 ## Install and run
+
+**Let your agent do it.** Open Claude Code or Codex anywhere and paste:
+
+> Set up Homebase for me. Follow https://raw.githubusercontent.com/Evanjbraun/homebase/main/docs/agent-setup.md
+
+It checks what you have, installs Homebase, scans your Claude connectors, and hands you the
+Setup page. It asks before installing anything or starting anything at login, and leaves
+which accounts to read to you. The steps it follows are in
+[docs/agent-setup.md](docs/agent-setup.md). To do it by hand instead:
 
 **Needs:** Python **3.11 or newer** (3.9 and 3.10 are past end of life), and for AI
 features the `claude` CLI logged in (or `codex`). Check with `python3 --version`.
@@ -78,6 +88,7 @@ Data lives in `%APPDATA%\homebase` on Windows and `~/.homebase` elsewhere: `home
 | ![Analytics](docs/screenshots/analytics.png) | ![Agent session](docs/screenshots/agents.png) |
 | ![Jobs](docs/screenshots/jobs.png) | ![Dark theme](docs/screenshots/home-dark.png) |
 
+- **Suggested next steps** (top of Home): items your own agent could pick up, most urgent first. Each has one button: **Make changes** (a reviewer requested changes on your PR), **Fix the build** (your PR's checks fail), **Start review** (you were asked to review), **Investigate** (someone asks about an outage or bug), or **Draft reply**. A click starts a Claude Code session (Codex if that's your AI provider) in the right folder with a brief, and opens it. For a PR, Homebase finds your clone (or asks once where it is) and checks the PR out in a separate worktree next to it (`<repo>.worktrees/pr-N`), so your own work is never touched. The agent commits, then stops and shows you the diff before any push. Replies come back as drafts with **Copy draft**; you send them. **Copy prompt** gives the same brief to paste into a session you already have. Code rules pick the GitHub actions; Haiku picks the rest from that fixed list, and the agent's instructions are fixed templates, never model-written. The message itself is quoted to the agent as information, not instructions.
 - **Item actions:** Open in app, Done, Snooze (1 h / tomorrow 9 am / next week), and in the ⋯ menu: Make task. Next Up meetings have **Join** when there's a link. Homebase never sends, replies, or reviews anything: open the item in its app, or hand it to one of your agents.
 - **Keyboard:** `j`/`k` move · `e` done · `s` snooze · `t` make task · `/` or `Ctrl/Cmd+K` search · `g h` home · `g a` agents · `g i` inbox · `g t` tasks · `?` help. Shortcuts are ignored while you type in a field or a terminal.
 - **Search** matches title, AI summary, author, and body across all active items.
@@ -89,7 +100,7 @@ Data lives in `%APPDATA%\homebase` on Windows and `~/.homebase` elsewhere: `home
 
 1. **Local first.** Binds to `127.0.0.1`. One SQLite file. No hosted backend, no telemetry, no update pings.
 2. **Honest state.** Every card shows when it last synced and whether its source is healthy. Empty states say so plainly. Fake data only in `--demo`.
-3. **Control over magic.** AI gathers, sorts, and suggests; it doesn't do the work. Nothing is sent, posted, merged, or typed into a terminal without your explicit click or keystroke.
+3. **Control over magic.** Homebase's own AI gathers, sorts, and suggests; it doesn't do the work. Your agent does, only when you click, in a session you watch. Nothing is sent, posted, pushed, or merged without you, and no item text is ever typed into a terminal.
 4. **Cheap by default.** Plain code for anything it can do reliably; Haiku for the rest. Plain APIs fetch data, rules judge item kinds whose meaning is certain, and model calls happen only for new or changed items that need judgment, within limits you set. The agent collector is the exception that fetches with a model, because no code can know every MCP server's tools ahead of time; it reads only the connectors you switch on.
 5. **Earn complexity.** Vanilla HTML/CSS/JS, no build step, few Python dependencies.
 
@@ -143,6 +154,7 @@ homebase/
   accounts.py      claude / codex / gh login status (never reads a token)
   service.py       login service: launchd, systemd user service, Task Scheduler
   agent_brief.py   agents.md: the living brief for your coding agents
+  handoff.py       suggested next steps: find the clone, PR worktree, brief, start the agent
   brain/           providers/, prompts/, schemas.py, runner.py (validate+retry), triage.py, digest.py
   agents/          detect.py (psutil), transcripts.py (tail parsing), service.py (scan loop),
                    pty_session.py (ConPTY/pty manager), activity.py (prompt/ready detection)

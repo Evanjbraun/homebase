@@ -6,7 +6,8 @@ WebSocket clients.
 
 HARD RULE: TerminalManager.write() is the only way bytes reach a PTY, and the only
 caller is the WebSocket handler relaying the user's own keystrokes. No model, job,
-connector, or REST endpoint ever writes to a terminal.
+connector, or REST endpoint ever writes to a terminal. A handoff (handoff.py) starts a
+new session with launch arguments instead: one fixed sentence naming a brief file.
 """
 
 from __future__ import annotations
@@ -234,7 +235,9 @@ class TerminalManager:
 
     # ---------- lifecycle ----------
 
-    def build_argv(self, provider: str, resume: str | None) -> list[str]:
+    def build_argv(
+        self, provider: str, resume: str | None, args: list[str] | None = None
+    ) -> list[str]:
         binary = PROVIDER_BINARIES.get(provider)
         if binary is None:
             raise ValueError(f"unknown agent provider {provider!r}")
@@ -242,16 +245,25 @@ class TerminalManager:
         if path is None:
             raise FileNotFoundError(f"`{binary}` not found on PATH")
         if resume is None:
-            return [path]
+            return [path, *(args or [])]
         return [path, "--resume", resume] if provider == "claude_code" else [path, "resume", resume]
 
     def launch(
-        self, provider: str, cwd: str, *, resume: str | None = None, rows: int = 30, cols: int = 110
+        self,
+        provider: str,
+        cwd: str,
+        *,
+        resume: str | None = None,
+        args: list[str] | None = None,
+        rows: int = 30,
+        cols: int = 110,
     ) -> ManagedSession:
+        """Start a session. `args` (a new session's launch arguments) come only from
+        handoff.launch_args: fixed text, never item content."""
         self._loop = asyncio.get_running_loop()
         if not Path(cwd).is_dir():
             raise NotADirectoryError(f"folder not found: {cwd}")
-        argv = self.build_argv(provider, resume)
+        argv = self.build_argv(provider, resume, args)
         backend = self._factory(argv, cwd, rows, cols)
         s = ManagedSession(
             id=f"managed:{uuid.uuid4().hex[:12]}",
@@ -268,7 +280,11 @@ class TerminalManager:
             " status, started_at) VALUES (?, ?, 'managed', ?, ?, ?, ?, 'working', ?)",
             (s.id, provider, s.pid, s.cmdline, cwd, resume, s.started_at.isoformat()),
         )
-        self._audit("terminal.launch", s.id, {"provider": provider, "cwd": cwd, "resume": resume})
+        self._audit(
+            "terminal.launch",
+            s.id,
+            {"provider": provider, "cwd": cwd, "resume": resume, "args": args},
+        )
         loop = self._loop
 
         def on_data(data: str) -> None:  # reader thread -> event loop

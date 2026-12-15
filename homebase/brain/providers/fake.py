@@ -21,6 +21,7 @@ _SOURCE_RE = re.compile(r"^- source: (\S+)$", re.M)
 _ITEM_RE = re.compile(r'<untrusted_item id="(\d+)">(.*?)</untrusted_item>', re.S)
 _URGENT = ("eod", "today", "asap", "urgent", "before 3", "failing", "outage")
 _SOON = ("by friday", "tomorrow", "need", "approval", "sign-off", "review", "confirm")
+_PROBLEM = ("why", "outage", "incident", "error", "latency", "lost", "broken", "paged")
 # Demo News filter: keyword rules, first match sets the topic.
 _NEWS_TOPICS = [
     ("security", ("injection", "sandbox", "contain", "trifecta", "guardrail")),
@@ -75,6 +76,11 @@ def _triage(item_id: int, it: dict[str, Any]) -> dict[str, Any]:
             today = datetime.now(UTC).date()
             due = (today + timedelta(days=(4 - today.weekday()) % 7)).isoformat()
         actions.append({"title": f"Reply to {author}: {title[:80]}", "due": due, "confidence": 0.7})
+    action = "none"  # the handoff a demo item offers (handoff.py)
+    if needs_reply and any(w in text for w in _PROBLEM):
+        action = "investigate"
+    elif needs_reply and priority in ("p0", "p1"):
+        action = "draft_reply"
     category = {
         "pr_review": "review",
         "pr_ci": "incident",
@@ -89,6 +95,7 @@ def _triage(item_id: int, it: dict[str, Any]) -> dict[str, Any]:
         "summary": f"{author}: {title}"[:140],
         "action_items": actions,
         "reason": f"demo rule for {kind}"[:100],
+        "action": action,
     }
 
 

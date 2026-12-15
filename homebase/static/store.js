@@ -18,6 +18,7 @@ export const state = {
   settings: {},
   providers: [],
   agents: [],
+  handoffs: [],
   agentsError: null,
   agentsEnabled: true,
   spend: null,
@@ -52,6 +53,7 @@ export function applySnapshot(p) {
     settings: p.settings,
     providers: p.providers,
     agents: p.agents || [],
+    handoffs: p.handoffs || [],
     agentsError: p.agents_error,
     agentsEnabled: p.agents_enabled !== false,
     spend: p.spend,
@@ -100,6 +102,9 @@ export function applyEvent(msg) {
       break;
     case "agents.updated":
       state.agents = p;
+      break;
+    case "handoffs.updated":
+      state.handoffs = p;
       break;
     case "spend.updated":
       state.spend = p;

@@ -110,7 +110,14 @@ def test_fetch_queries_and_complete_kinds() -> None:
     t = FakeTransport()
     result = asyncio.run(GitHubConnector(t).fetch(None, None))
     assert "review-requested:@me" in t.variables["rr"]
-    assert result.complete_kinds == {"pr_review", "pr_ci", "pr_assigned", "mention", "notification"}
+    assert result.complete_kinds == {
+        "pr_review",
+        "pr_changes",
+        "pr_ci",
+        "pr_assigned",
+        "mention",
+        "notification",
+    }
     assert len(result.items) == 6
 
 

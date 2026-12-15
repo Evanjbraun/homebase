@@ -1,5 +1,5 @@
-// Code Review & CI: failing checks on my PRs, review requests, assigned PRs, mentions,
-// and unread notifications from GitHub.
+// Code Review & CI: failing checks and requested changes on my PRs, review requests,
+// assigned PRs, mentions, and unread notifications from GitHub.
 
 import { h } from "../dom.js";
 import { activeItems } from "../store.js";
@@ -8,11 +8,11 @@ import { enabledConnectors, syncLabel } from "./sources.js";
 
 export const id = "code";
 const SOURCES = ["github", "demo"];
-const ORDER = { pr_ci: 0, pr_review: 1, pr_assigned: 2, mention: 3, notification: 4 };
+const ORDER = { pr_ci: 0, pr_changes: 1, pr_review: 2, pr_assigned: 3, mention: 4, notification: 5 };
 const FILTERS = [
   ["all", "All", null],
   ["ci", "CI", ["pr_ci"]],
-  ["reviews", "Reviews", ["pr_review", "pr_assigned"]],
+  ["reviews", "Reviews", ["pr_changes", "pr_review", "pr_assigned"]],
   ["mentions", "Mentions", ["mention"]],
   ["notifs", "Notifications", ["notification"]],
 ];

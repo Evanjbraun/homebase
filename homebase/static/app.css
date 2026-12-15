@@ -770,3 +770,38 @@ table.data th, table.data td { white-space: nowrap; }
   .stack-table tr, .stack-table.runs-table tr { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 16px; }
   .stack-table td:has(.input) { grid-column: 1 / -1; }
 }
+
+/* suggested next steps: the top of Home */
+.next-steps { padding: 18px 22px 20px; margin-bottom: 16px; }
+.next-steps-empty { margin: 0 0 6px; padding: 0 4px; }
+.next-steps-empty .hint { margin: 0; }
+.next-steps-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.next-steps-head h2 { margin: 0 0 4px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+.next-steps-head p { margin: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.step { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: start; gap: 8px 12px;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--inset); }
+.step > .pdot { margin-top: 8px; }
+.step-main { min-width: 0; }
+.step-text { margin: 0; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.step-ask { color: var(--muted); }
+.step-meta { margin: 5px 0 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.step-meta .pill { height: 20px; font-size: 11px; padding: 0 8px; }
+.step-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.step-actions .btn { white-space: nowrap; }
+.step .err { margin: 6px 0 0; }
+.step-folder { margin-top: 10px; display: grid; gap: 6px; }
+.step-folder-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.step-folder-row .input { flex: 1 1 260px; min-width: 0; }
+.step-draft { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border);
+  white-space: pre-wrap; font: inherit; font-size: 12.5px; line-height: 1.5; max-height: 260px; overflow: auto; }
+@media (max-width: 1000px) {
+  .step { grid-template-columns: auto auto minmax(0, 1fr); }
+  .step-actions { grid-column: 3; justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  .next-steps { padding: 16px; }
+  .step { grid-template-columns: auto minmax(0, 1fr); padding: 12px; }
+  .step > .pdot { display: none; }
+  .step-actions { grid-column: 1 / -1; }
+}

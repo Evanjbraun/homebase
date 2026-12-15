@@ -10,5 +10,6 @@ For EVERY item, return one entry with:
 - summary: one plain sentence, at most 140 characters, saying what it is and what (if anything) is wanted.
 - action_items: concrete things this person should do, each with a short imperative title, an ISO due date (YYYY-MM-DD) if one is stated or clearly implied, else null, and your confidence 0-1. Empty list if none. Do not create action items merely to attend a meeting or to read an FYI.
 - reason: at most 100 characters explaining the priority.
+- action: one of none, investigate, draft_reply, review_pr, address_review, fix_ci: the one task this person's own coding agent could start on it if they click a button. investigate = they are asked about an outage, incident, error, or bug that needs looking into. draft_reply = someone is waiting on a written answer they must compose (more than a yes, no, or thanks). review_pr = they are asked to review a GitHub pull request; address_review = a reviewer asked for changes on their own pull request; fix_ci = checks are failing on their own pull request (all three only for GitHub pull requests). none for everything else: FYIs, social messages, meetings, announcements, and anything answered in a word. When in doubt, none.
 
 Use the person's profile below to judge importance (VIPs, projects, role).

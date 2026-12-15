@@ -22,6 +22,8 @@ class Judgment(Protocol):
     def summary(self) -> str: ...
     @property
     def reason(self) -> str: ...
+    @property
+    def action(self) -> str | None: ...
 
 
 def write_annotation(
@@ -37,12 +39,12 @@ def write_annotation(
     """Store the AI's judgment of an item; item_hash marks which content it judged."""
     conn.execute(
         "INSERT INTO annotations (item_id, item_hash, priority, needs_reply, category,"
-        " summary, reason, provider, model, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " summary, reason, action, provider, model, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT(item_id) DO UPDATE SET item_hash=excluded.item_hash,"
         " priority=excluded.priority, needs_reply=excluded.needs_reply,"
         " category=excluded.category, summary=excluded.summary, reason=excluded.reason,"
-        " provider=excluded.provider, model=excluded.model,"
+        " action=excluded.action, provider=excluded.provider, model=excluded.model,"
         " created_at=excluded.created_at",
         (
             item_id,
@@ -52,6 +54,7 @@ def write_annotation(
             j.category,
             j.summary[:140],
             j.reason[:100],
+            None if j.action in (None, "none") else j.action,
             provider,
             model,
             now,

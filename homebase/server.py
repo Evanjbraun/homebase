@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, accounts, agent_brief, mcp_config, service, store, tasks
+from . import __version__, accounts, agent_brief, handoff, mcp_config, service, store, tasks
 from . import setup as setup_logic
 from .agents import console_io, focus
 from .agents.pty_session import TerminalManager, cleanup_orphans
@@ -182,6 +182,11 @@ def connector_enabled_default(config: Config, connector_id: str) -> bool:
 class ConnectorPatch(BaseModel):
     enabled: bool | None = None
     ai_allowed: bool | None = None
+
+
+class HandoffBody(BaseModel):
+    item_id: int
+    folder: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class LaunchBody(BaseModel):
@@ -368,6 +373,7 @@ def create_app(
             "providers": sorted(providers),
             "agents": agent_service.as_dicts(),
             "agents_error": agent_service.error,
+            "handoffs": handoff.list_handoffs(conn),
             "agents_enabled": agents_enabled,
             "spend": analytics.spend(),
             "analytics": analytics.public(),
@@ -381,9 +387,24 @@ def create_app(
     agents_cfg = config.raw.get("agents", {})
     terminals = terminal_manager or TerminalManager(conn)
     terminals.conn = conn
+    handoffs_seen: dict[str, Any] = {}
+
+    async def publish_handoffs() -> None:
+        """Handoffs, when they changed (a new one, or its agent saved a draft)."""
+        current = handoff.list_handoffs(conn)
+        if current != handoffs_seen.get("last"):
+            handoffs_seen["last"] = current
+            await hub.broadcast("handoffs.updated", current)
+
+    async def agents_broadcast(type_: str, payload: Any) -> int:
+        sent = await hub.broadcast(type_, payload)
+        if type_ == "agents.updated":  # an agent went quiet: it may have saved a draft
+            await publish_handoffs()
+        return sent
+
     agent_service = AgentService(
         conn,
-        hub.broadcast,
+        agents_broadcast,
         demo=config.demo,
         interval_s=float(agents_cfg.get("scan_seconds", 10)),
         terminals=terminals,
@@ -652,6 +673,66 @@ def create_app(
             item_id, snoozed_until=until.astimezone(UTC).isoformat(timespec="seconds")
         )
 
+    @app.post("/api/items/{item_id}/dismiss-action")
+    async def dismiss_action(item_id: int) -> dict[str, Any]:
+        """Hide an item's suggested next step; the item itself stays."""
+        return await _update_item(item_id, action_dismissed_at=utcnow())
+
+    # ---------- handoffs: suggested next steps, started in the user's own agent ----------
+
+    def _handoff_item(item_id: int) -> dict[str, Any]:
+        try:
+            item = handoff.load_item(conn, item_id)
+        except KeyError:
+            raise HTTPException(404, "item not found") from None
+        if item["action"] is None:
+            raise HTTPException(422, "This item has no suggested next step.")
+        return item
+
+    @app.get("/api/handoffs")
+    async def get_handoffs() -> list[dict[str, Any]]:
+        return handoff.list_handoffs(conn)
+
+    @app.get("/api/items/{item_id}/handoff-brief")
+    async def handoff_brief(item_id: int) -> dict[str, Any]:
+        """The instructions a handoff would give, to paste into a session of your own."""
+        item = _handoff_item(item_id)
+        return {"text": handoff.build_brief(item, item["action"])}
+
+    @app.post("/api/handoffs")
+    async def start_handoff(body: HandoffBody) -> dict[str, Any]:
+        """Start the user's own agent on an item's suggested next step (their click)."""
+        if config.demo:
+            raise HTTPException(
+                422, "Demo mode doesn't start agents. Copy prompt shows what the agent would get."
+            )
+        item = _handoff_item(body.item_id)
+        provider = handoff.SESSION_PROVIDER.get(settings.get("ai.default_provider"), "claude_code")
+        ref = handoff.pr_ref(item["url"], item["raw"])
+        spec = handoff.ACTIONS[item["action"]]
+        candidates = handoff.candidate_folders(conn, ref) if spec.needs_pr and ref else []
+        try:
+            plan = await asyncio.to_thread(
+                handoff.prepare, item, config.data_dir, provider, candidates, body.folder
+            )
+        except handoff.NeedFolder as exc:
+            raise HTTPException(409, str(exc)) from None
+        except (handoff.HandoffError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from None
+        if plan.ref is not None and plan.clone is not None:
+            handoff.remember(conn, plan.ref, plan.clone)
+        session = await _launch(provider, str(plan.workdir), None, plan.args)
+        handoff_id = handoff.record(conn, item["id"], plan, provider, session["id"])
+        await publish_handoffs()
+        return {"handoff_id": handoff_id, "session": session}
+
+    @app.get("/api/handoffs/{handoff_id}/draft")
+    async def handoff_draft(handoff_id: int) -> dict[str, Any]:
+        text = handoff.read_draft(conn, handoff_id)
+        if text is None:
+            raise HTTPException(404, "no draft yet")
+        return {"text": text}
+
     @app.post("/api/items/{item_id}/task")
     async def item_to_task(item_id: int) -> dict[str, Any]:
         item = store.get_item(conn, item_id)
@@ -788,9 +869,11 @@ def create_app(
     async def list_terminals() -> list[dict[str, Any]]:
         return terminals.list()
 
-    async def _launch(provider: str, cwd: str, resume: str | None) -> dict[str, Any]:
+    async def _launch(
+        provider: str, cwd: str, resume: str | None, args: list[str] | None = None
+    ) -> dict[str, Any]:
         try:
-            session = terminals.launch(provider, cwd, resume=resume)
+            session = terminals.launch(provider, cwd, resume=resume, args=args)
         except (ValueError, FileNotFoundError, NotADirectoryError) as exc:
             raise HTTPException(422, str(exc)) from None
         except Exception as exc:  # PTY spawn failures are shown, never swallowed

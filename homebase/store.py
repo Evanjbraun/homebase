@@ -9,12 +9,13 @@ from typing import Any
 
 from .connectors.base import ConnectorHealth, RawItem
 from .db import utcnow
+from .handoff import item_action
 
 ITEM_COLUMNS = """
   i.id, i.source, i.kind, i.external_id, i.thread_id, i.author, i.title, i.body, i.url,
   i.received_at, i.updated_at, i.raw,
-  s.done_at, s.snoozed_until, s.pinned, s.read_at, s.resolved_at,
-  a.priority, a.summary, a.needs_reply
+  s.done_at, s.snoozed_until, s.pinned, s.read_at, s.resolved_at, s.action_dismissed_at,
+  a.priority, a.summary, a.needs_reply, a.action
 """
 
 
@@ -65,6 +66,7 @@ def _item_dict(row: sqlite3.Row) -> dict[str, Any]:
         d["email"] = metadata.get("email", {})
     d["pinned"] = bool(d["pinned"])
     d["needs_reply"] = None if d["needs_reply"] is None else bool(d["needs_reply"])
+    d["action"] = item_action(d["action"], d["url"], metadata)  # a suggested next step
     return d
 
 
@@ -101,7 +103,14 @@ def get_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
 
 
 def set_item_state(conn: sqlite3.Connection, item_id: int, **fields: Any) -> None:
-    allowed = {"done_at", "snoozed_until", "pinned", "read_at", "resolved_at"}
+    allowed = {
+        "done_at",
+        "snoozed_until",
+        "pinned",
+        "read_at",
+        "resolved_at",
+        "action_dismissed_at",
+    }
     assert set(fields) <= allowed, fields
     conn.execute("INSERT OR IGNORE INTO item_state (item_id) VALUES (?)", (item_id,))
     sets = ", ".join(f"{k} = ?" for k in fields)

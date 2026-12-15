@@ -55,8 +55,8 @@ def test_triage_annotates_and_suggests_tasks(env: Any) -> None:
     settings.set("triage.batch_size", 100)
     out = asyncio.run(run_triage(ctx(env, FakeProvider())))
     # meetings, review requests and failing checks are judged by rules, never the model
-    ruled = count(conn, "items", "kind IN ('meeting', 'pr_review', 'pr_ci')")
-    assert ruled == 4 and out.items_in == count(conn, "items") - ruled
+    ruled = count(conn, "items", "kind IN ('meeting', 'pr_review', 'pr_changes', 'pr_ci')")
+    assert ruled == 5 and out.items_in == count(conn, "items") - ruled
     assert len(out.annotated_ids) == count(conn, "items")
     assert count(conn, "annotations", "provider = 'rules'") == ruled
     assert out.task_ids and count(conn, "tasks", "status = 'suggested' AND origin = 'ai'") == len(

@@ -1,6 +1,6 @@
-"""GitHub connector: review requests, my PRs with failing checks, assigned PRs, mentions,
-and unread notifications. Uses the logged-in `gh` CLI when available, else a PAT from
-the OS keyring. Read-only: this connector never writes to GitHub.
+"""GitHub connector: review requests, my PRs with failing checks or requested changes,
+assigned PRs, mentions, and unread notifications. Uses the logged-in `gh` CLI when
+available, else a PAT from the OS keyring. Read-only: this connector never writes to GitHub.
 
 Works with github.com, GitHub Enterprise Server (`host = "github.example.com"`), and
 GitHub Enterprise Cloud with data residency (`host = "example.ghe.com"`)."""
@@ -50,6 +50,8 @@ query($rr: String!, $mine: String!, $assigned: String!, $mentions: String!, $n: 
 }
 fragment PR on PullRequest {
   number title url updatedAt isDraft bodyText author { login } repository { nameWithOwner }
+  headRefName reviewDecision
+  latestReviews(last: 10) { nodes { state body submittedAt author { login } } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state
     contexts(first: 50) { totalCount nodes { __typename
       ... on CheckRun { name conclusion status }
@@ -259,6 +261,24 @@ def _login(node: dict[str, Any]) -> str | None:
     return (node.get("author") or {}).get("login")
 
 
+def _pr_raw(pr: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """What a handoff needs to check a PR out: its repo, number, and branch."""
+    return {
+        "repo": pr["repository"]["nameWithOwner"],
+        "number": pr["number"],
+        "head": pr.get("headRefName"),
+        **extra,
+    }
+
+
+def changes_requested(pr: dict[str, Any]) -> list[dict[str, Any]]:
+    """The latest reviews that requested changes, if that's the PR's review decision."""
+    if pr.get("reviewDecision") != "CHANGES_REQUESTED":
+        return []
+    reviews = (pr.get("latestReviews") or {}).get("nodes") or []
+    return [r for r in reviews if r and r.get("state") == "CHANGES_REQUESTED"]
+
+
 def failing_checks(commit: dict[str, Any]) -> tuple[list[str], int] | None:
     """Names of failing checks and the total count, or None if the rollup isn't failing."""
     rollup = commit.get("statusCheckRollup") or {}
@@ -311,13 +331,33 @@ def parse_graphql(data: dict[str, Any]) -> list[RawItem]:
                 + (" (draft)" if pr.get("isDraft") else ""),
                 body=pr.get("bodyText") or "",
                 received_at=_ts(pr["updatedAt"]),
-                raw={"repo": pr["repository"]["nameWithOwner"], "number": pr["number"]},
+                raw=_pr_raw(pr),
             )
         )
 
     for pr in d["mine"]["nodes"]:
         if not pr:
             continue
+        reviews = changes_requested(pr)
+        if reviews:
+            seen.add(pr["url"])
+            who = sorted({_login(r) or "a reviewer" for r in reviews})
+            latest = max(reviews, key=lambda r: r.get("submittedAt") or "")
+            items.append(
+                RawItem(
+                    source="github",
+                    kind="pr_changes",
+                    external_id=f"changes:{_ref(pr)}",
+                    thread_id=f"gh:{_ref(pr)}",
+                    author=", ".join(who),
+                    url=pr["url"],
+                    title=f"Changes requested: {_ref(pr)} {pr['title']}",
+                    body=(latest.get("body") or "").strip()
+                    or f"{', '.join(who)} requested changes.",
+                    received_at=_ts(latest.get("submittedAt") or pr["updatedAt"]),
+                    raw=_pr_raw(pr, reviewers=who),
+                )
+            )
         commits = (pr.get("commits") or {}).get("nodes") or []
         commit = commits[0]["commit"] if commits else {}
         failing = failing_checks(commit)
@@ -336,12 +376,7 @@ def parse_graphql(data: dict[str, Any]) -> list[RawItem]:
                 title=f"Checks failing: {_ref(pr)} {pr['title']}",
                 body=f"{len(names)} of {total} checks failed: {', '.join(names) or 'see checks'}.",
                 received_at=_ts(commit.get("committedDate") or pr["updatedAt"]),
-                raw={
-                    "repo": pr["repository"]["nameWithOwner"],
-                    "number": pr["number"],
-                    "sha": commit.get("oid"),
-                    "failed": names,
-                },
+                raw=_pr_raw(pr, sha=commit.get("oid"), failed=names),
             )
         )
 
@@ -415,7 +450,7 @@ def parse_notifications(
 
 class GitHubConnector:
     id = "github"
-    kinds = {"pr_review", "pr_ci", "pr_assigned", "mention", "notification"}
+    kinds = {"pr_review", "pr_changes", "pr_ci", "pr_assigned", "mention", "notification"}
 
     def __init__(
         self,
@@ -465,7 +500,7 @@ class GitHubConnector:
             },
         )
         items = parse_graphql(data)
-        complete = {"pr_review", "pr_ci", "pr_assigned", "mention"}
+        complete = {"pr_review", "pr_changes", "pr_ci", "pr_assigned", "mention"}
         if self._include_notifications:
             notifs = await t.rest("notifications?per_page=50")
             items += parse_notifications(notifs, {i.url for i in items if i.url}, self.host)

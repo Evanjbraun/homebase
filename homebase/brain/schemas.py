@@ -25,6 +25,15 @@ CATEGORIES = [
     "other",
 ]
 
+# The one handoff an item calls for: what the user's own coding agent could start on it
+# when the user clicks (handoff.py). A model only ever picks from this list; the agent's
+# instructions are fixed templates in code. The PR actions need a GitHub PR link on the
+# item, or they're dropped.
+HANDOFF_ACTIONS = ["none", "investigate", "draft_reply", "review_pr", "address_review", "fix_ci"]
+HandoffAction = Literal[
+    "none", "investigate", "draft_reply", "review_pr", "address_review", "fix_ci"
+]
+
 
 class ActionItem(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -40,6 +49,7 @@ class TriageEntry(BaseModel):
     summary: str = Field(max_length=200)  # prompt asks for <=140; allow slack, then trim
     action_items: list[ActionItem]
     reason: str = Field(max_length=160)
+    action: HandoffAction = "none"
 
 
 class TriageResult(BaseModel):
@@ -86,6 +96,7 @@ TRIAGE_SCHEMA: dict[str, Any] = _obj(
                         ),
                     },
                     "reason": {"type": "string"},
+                    "action": {"type": "string", "enum": HANDOFF_ACTIONS},
                 }
             ),
         },
@@ -126,6 +137,7 @@ class CollectedItem(BaseModel):
     summary: str
     reason: str
     action_items: list[ActionItem]
+    action: HandoffAction = "none"
 
 
 class CollectedSource(BaseModel):
@@ -168,6 +180,7 @@ COLLECT_SCHEMA: dict[str, Any] = _obj(
                                 "action_items": TRIAGE_SCHEMA["properties"]["items"]["items"][
                                     "properties"
                                 ]["action_items"],
+                                "action": {"type": "string", "enum": HANDOFF_ACTIONS},
                             }
                         ),
                     },

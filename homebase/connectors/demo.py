@@ -110,6 +110,16 @@ _SEED: list[tuple[str, str, str, str, str, int, str]] = [
     ),
     (
         "github",
+        "pr_changes",
+        "jlin",
+        "Changes requested: acme/web#1302 Cache the session lookup",
+        "Nice speedup. Two things before this can go in: give the cache a TTL (sessions can be"
+        " revoked), and add a test for the expired-session case.",
+        -35,
+        "https://github.com/acme/web/pull/1302",
+    ),
+    (
+        "github",
         "pr_ci",
         "ci",
         "Checks failing: acme/web#1290 Migrate to new auth client",
@@ -131,7 +141,17 @@ _SEED: list[tuple[str, str, str, str, str, int, str]] = [
 
 class DemoConnector:
     id = "demo"
-    kinds = {"dm", "mention", "chat", "email", "announcement", "meeting", "pr_review", "pr_ci"}
+    kinds = {
+        "dm",
+        "mention",
+        "chat",
+        "email",
+        "announcement",
+        "meeting",
+        "pr_review",
+        "pr_changes",
+        "pr_ci",
+    }
 
     def __init__(self, now: datetime | None = None) -> None:
         self._now = now

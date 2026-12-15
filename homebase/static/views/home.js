@@ -1,4 +1,4 @@
-// Home: top bar, setup banners, Brief strip, card grid.
+// Home: top bar, setup banners, suggested next steps, Brief strip, card grid.
 
 import { renderBrief } from "../cards/brief.js";
 import * as actions from "../cards/actions.js";
@@ -9,6 +9,7 @@ import * as code from "../cards/code.js";
 import * as dms from "../cards/dms.js";
 import * as email from "../cards/email.js";
 import * as news from "../cards/news.js";
+import * as nextSteps from "../cards/next-steps.js";
 import * as spend from "../cards/spend.js";
 import { h, mount, timeAgo } from "../dom.js";
 import { icon } from "../icons.js";
@@ -57,6 +58,7 @@ export function render(root, state) {
   mount(root,
     h("div", { class: "topbar" }, h("h1", {}, "Home")),
     banners(state),
+    nextSteps.render(state),
     state.cards.order.includes("brief") && !hidden.has("brief") ? renderBrief(state) : null,
     h("section", { class: "home-widgets", "aria-labelledby": "workspace-heading" },
       h("div", { class: "home-widgets-head" }, h("div", {}, h("h2", { id: "workspace-heading" }, "Your workspace"),

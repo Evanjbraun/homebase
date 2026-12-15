@@ -3,8 +3,11 @@
 These kinds never reach a model, in triage or from the agent collector:
 
 - pr_review: someone asked you to review a PR. The action is always "review it".
+- pr_changes: a reviewer requested changes on your PR. The action is always "make them".
 - pr_ci: checks are failing on your PR. The action is always "fix them".
 - meeting: a calendar event. It shows in Next Up by time; attending isn't a task.
+
+Each PR kind also names the handoff your coding agent can start on it (handoff.py).
 
 Everything else (DMs, mentions, email, announcements, tickets) needs judgment and goes
 to Haiku.
@@ -21,9 +24,9 @@ from ..db import utcnow
 from .annotate import suggest_tasks, write_annotation
 from .schemas import ActionItem
 
-RULE_KINDS = frozenset({"pr_review", "pr_ci", "meeting"})
+RULE_KINDS = frozenset({"pr_review", "pr_changes", "pr_ci", "meeting"})
 RULES_PROVIDER = "rules"  # stored as the annotation's provider
-_PREFIX = re.compile(r"^(Review requested|Checks failing):\s*")
+_PREFIX = re.compile(r"^(Review requested|Changes requested|Checks failing):\s*")
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,7 @@ class RuleJudgment:
     summary: str
     reason: str
     action_items: list[ActionItem] = field(default_factory=list)
+    action: str | None = None
 
 
 def judge(kind: str, title: str) -> RuleJudgment | None:
@@ -42,12 +46,18 @@ def judge(kind: str, title: str) -> RuleJudgment | None:
     if kind == "pr_review":
         return RuleJudgment(
             "p1", False, "review", f"Review requested: {subject}"[:140], "review request (rule)",
-            [ActionItem(title=f"Review {subject}"[:200], confidence=1.0)],
+            [ActionItem(title=f"Review {subject}"[:200], confidence=1.0)], "review_pr",
+        )  # fmt: skip
+    if kind == "pr_changes":
+        return RuleJudgment(
+            "p1", False, "review", f"Changes requested: {subject}"[:140], "changes requested",
+            [ActionItem(title=f"Address review: {subject}"[:200], confidence=1.0)],
+            "address_review",
         )  # fmt: skip
     if kind == "pr_ci":
         return RuleJudgment(
             "p1", False, "incident", f"Checks failing: {subject}"[:140], "failing checks (rule)",
-            [ActionItem(title=f"Fix failing checks: {subject}"[:200], confidence=1.0)],
+            [ActionItem(title=f"Fix failing checks: {subject}"[:200], confidence=1.0)], "fix_ci",
         )  # fmt: skip
     if kind == "meeting":
         return RuleJudgment("p2", False, "meeting", subject[:140], "calendar event (rule)")

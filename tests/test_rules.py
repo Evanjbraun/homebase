@@ -33,11 +33,18 @@ def test_sync_applies_rules_without_a_model_even_with_the_kill_switch(tmp_path: 
     rows = s.conn.execute(
         "SELECT i.kind, a.provider FROM items i JOIN annotations a ON a.item_id = i.id"
     ).fetchall()
-    assert sorted(r["kind"] for r in rows) == ["meeting", "meeting", "pr_ci", "pr_review"]
+    assert sorted(r["kind"] for r in rows) == [
+        "meeting",
+        "meeting",
+        "pr_changes",
+        "pr_ci",
+        "pr_review",
+    ]
     assert {r["provider"] for r in rows} == {"rules"} and p.calls == 0
     titles = {r[0] for r in s.conn.execute("SELECT title FROM tasks")}
     assert any(t.startswith("Review ") for t in titles)
     assert any(t.startswith("Fix failing checks: ") for t in titles)
+    assert any(t.startswith("Address review: ") for t in titles)
     assert apply_rules(s.conn) == ([], [])  # nothing left to judge
 
 
