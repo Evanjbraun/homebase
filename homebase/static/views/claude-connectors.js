@@ -161,16 +161,25 @@ function serverSwitch(sv) {
     } });
 }
 
+// One connector as a tile in the grid: name and switch on top, badges, details, then the
+// buttons. A tile with its editor open spans the whole row so the form has room.
+export function serverTile({ on, editing }, name, toggle, badges, main, actions) {
+  return h("li", { class: `server-row${on ? " is-on" : ""}${editing ? " is-editing" : ""}` },
+    h("div", { class: "server-head" }, name, toggle),
+    badges.some(Boolean) ? h("div", { class: "server-badges" }, badges) : null,
+    main,
+    actions);
+}
+
 function serverRow(view, sv) {
   const src = sv.source ? view.sources.find((s) => s.name === sv.source) : null;
   const result = ui.results.get(sv.name);
   const editing = ui.editing && ui.editing.key === sv.name;
   const detail = [`${sv.counts.read} read tool${sv.counts.read === 1 ? "" : "s"}`, sv.origin || "Claude"];
   if (src?.last_sync_at && sv.on) detail.push(`read ${timeAgo(src.last_sync_at)}`);
-  return h("li", { class: `server-row${sv.on ? " is-on" : ""}` },
-    serverSwitch(sv),
+  return serverTile({ on: sv.on, editing },
+    h("strong", { class: "server-name" }, sv.label), serverSwitch(sv), [statusPill(sv.status)],
     h("div", { class: "server-main" },
-      h("div", { class: "server-title" }, h("strong", {}, sv.label), statusPill(sv.status)),
       h("p", { class: "hint" }, detail.join(" · ")),
       src && sv.on ? h("p", { class: "hint" }, `Looks for: ${src.look_for}`) : null,
       sv.note && sv.status !== "connected"

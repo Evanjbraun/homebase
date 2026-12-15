@@ -647,18 +647,23 @@ th, td { border-bottom-color: rgba(30, 41, 59, 0.7); }
 .toggle input:disabled { cursor: not-allowed; }
 .toggle-labeled { font-size: 13px; }
 
-/* connector rows */
-.server-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
-.server-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 14px;
-  padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--inset); }
+/* connector tiles: at most 5 to a row, fewer (never under 190px wide) as the screen narrows */
+.server-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(max(190px, calc((100% - 48px) / 5)), 1fr)); }
+.server-row { display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--inset); }
 .server-row.is-on { background: var(--surface); }
-.server-row > .toggle { margin-top: 1px; }
+.server-row.is-editing { grid-column: 1 / -1; }
+.server-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.server-name { font-size: 14px; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; }
+.server-head > .toggle { margin-top: 1px; }
+.server-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.server-badges .pill { height: 22px; font-size: 11px; padding: 0 9px; }
 .server-main { min-width: 0; }
-.server-main p { margin: 4px 0 0; }
-.server-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.server-title strong { font-size: 14px; }
-.server-title .pill { height: 22px; font-size: 11px; padding: 0 9px; }
-.server-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.server-main p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.server-main p:last-child { margin-bottom: 0; }
+.server-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+.server-actions:empty { display: none; }
 .empty-block { padding: 18px 20px; border: 1px dashed var(--border); border-radius: 14px; margin-top: 8px; }
 .empty-block p { margin: 0 0 8px; }
 .empty-title { font-weight: 600; }
@@ -704,8 +709,6 @@ tbody td, tbody th { vertical-align: middle; }
 .demo-tag { flex: none; }
 
 @media (max-width: 760px) {
-  .server-row { grid-template-columns: auto minmax(0, 1fr); }
-  .server-actions { grid-column: 2; justify-content: flex-start; }
   .cpanel { padding: 16px 16px 18px; }
   .home-banner { flex-direction: column; align-items: flex-start; }
 }

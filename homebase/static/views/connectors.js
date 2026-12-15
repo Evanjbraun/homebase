@@ -113,14 +113,14 @@ function customRow(view, src) {
   const result = cc.ui.results.get(src.name);
   const editing = cc.ui.editing && !cc.ui.editing.isNew && cc.ui.editing.key === src.name;
   const fromConfig = src.origin === "config";
-  return h("li", { class: `server-row${src.enabled ? " is-on" : ""}` },
+  return cc.serverTile({ on: src.enabled, editing },
+    h("strong", { class: "server-name" }, src.name),
     cc.toggleSwitch({ checked: src.enabled, label: `Read ${src.name}`,
       title: src.enabled ? "Pause this source" : "Turn this source on",
       onchange: async (e) => { await api("PATCH", `/api/connectors/${src.id}`, { enabled: e.target.checked }); await reload(); cc.rerender(); } }),
+    [fromConfig ? h("span", { class: "pill pill-muted", title: "Edit it in config.toml" }, "config.toml") : null,
+      src.health && src.health !== "unknown" ? healthBadge({ enabled: src.enabled, health: src.health }) : null],
     h("div", { class: "server-main" },
-      h("div", { class: "server-title" }, h("strong", {}, src.name),
-        fromConfig ? h("span", { class: "pill pill-muted", title: "Edit it in config.toml" }, "config.toml") : null,
-        src.health && src.health !== "unknown" ? healthBadge({ enabled: src.enabled, health: src.health }) : null),
       h("p", { class: "hint" }, [src.servers.join(", "), src.tools.length ? `${src.tools.length} exact tool(s)` : null, src.kinds.join(", ")].filter(Boolean).join(" · ")),
       h("p", { class: "hint" }, `Looks for: ${src.look_for}`),
       src.health_msg && src.health !== "ok" ? h("p", { class: "err" }, src.health_msg) : null,
