@@ -46,6 +46,7 @@ from .collector import (
     pretty_server,
     register_sources,
     save_source,
+    thin_first_read,
     tool_counts,
 )
 from .connectors.base import Connector, ConnectorError, ConnectorHealth, FetchResult
@@ -69,6 +70,7 @@ from .settings import (
     Config,
     RuntimeSettings,
     default_data_dir,
+    github_host,
     load_profile,
 )
 from .ws import Hub
@@ -1046,10 +1048,23 @@ def create_app(
             settings.set(f"connectors.{c.id}.ai_allowed", body.ai_allowed)
             await hub.broadcast("settings.updated", settings.all())
         if body.enabled is not None:
+            if body.enabled and c.id == "github":
+                await github_host_from_gh()
             store.set_connector_enabled(conn, c.id, body.enabled)
             if body.enabled:
                 scheduler.launch(f"sync:{c.id}", "manual")  # sync right away
         return await _publish_connectors()
+
+    async def github_host_from_gh() -> None:
+        """No GitHub host set yet: use gh's, if it's logged in to just one (a GitHub
+        Enterprise user's gh often knows nothing about github.com)."""
+        if github_host(config, settings):
+            return
+        found, _ = await accounts.gh_accounts()
+        host = accounts.default_gh_host(found)
+        if host != "github.com":
+            settings.set("connectors.github.host", host)
+            apply_auth_overrides()
 
     async def _patch_collector_source(
         connector_id: str, body: ConnectorPatch
@@ -1225,25 +1240,17 @@ def create_app(
         if config.demo:
             raise HTTPException(422, "demo mode uses fake data and saves no setup")
 
-    def server_sources() -> dict[str, str]:
-        """server -> the UI source that reads just that server (its on/off toggle)."""
-        out: dict[str, str] = {}
-        for src in live.collector.sources:
-            if src.origin == "ui" and len(src.servers) == 1 and not src.tools:
-                out.setdefault(src.servers[0], src.name)
-        return out
-
     def collector_view() -> dict[str, Any]:
         c = live.collector
         rows = {r["id"]: r for r in store.list_connectors(conn)}
         servers = list_servers(conn)
-        toggles = server_sources()
+        toggles = setup_logic.ui_sources(c)
         visible = {s["name"] for s in servers} | mcp_config.server_names(mcp_path)
         hidden = [f.public() for f in mcp_config.find_servers() if f.name not in visible]
         out_servers = []
         for sv in servers:
-            src_name = toggles.get(sv["name"])
-            row = rows.get(COLLECTOR_PREFIX + src_name) if src_name else None
+            toggle = toggles.get(sv["name"])
+            row = rows.get(toggle.id) if toggle else None
             out_servers.append(
                 {
                     "name": sv["name"],
@@ -1252,8 +1259,9 @@ def create_app(
                     "origin": sv["origin"],
                     "note": sv["note"],
                     "counts": tool_counts(sv["tools"]),
-                    "source": src_name,
+                    "source": toggle.name if toggle else None,
                     "on": bool(row and row["enabled"]),
+                    "suggested": setup_logic.is_suggested(sv["name"]),
                 }
             )
         sources = []
@@ -1266,6 +1274,9 @@ def create_app(
                     "health": row.get("health"),
                     "health_msg": row.get("health_msg"),
                     "last_sync_at": row.get("last_sync_at"),
+                    "first_found": row.get("first_found"),
+                    "last_found": row.get("last_found"),
+                    "thin": thin_first_read(src, row.get("first_found"), row.get("last_found")),
                 }
             )
         collect = scheduler.get_job("collect")
@@ -1314,16 +1325,14 @@ def create_app(
         known = {sv["name"] for sv in list_servers(conn)}
         if server not in known:
             raise HTTPException(404, "unknown server: scan first")
-        name = server_sources().get(server)
-        if name is None and body.on:
-            taken = {src.name for src in live.collector.sources}
-            entry = setup_logic.suggest_source(server, taken)
-            try:
-                name = save_source(conn, entry).name
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from None
+        try:
+            name = setup_logic.switch_server(conn, settings, config.raw, server, body.on)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         if name is not None:
-            await set_source_on(COLLECTOR_PREFIX + name, body.on)
+            await _sources_changed()
+            if body.on:
+                scheduler.collect_soon()
         return collector_view()
 
     def _ui_source(name: str) -> None:
@@ -1403,9 +1412,10 @@ def create_app(
 
     @app.get("/api/setup")
     async def get_setup() -> dict[str, Any]:
-        claude, codex, (gh_list, _) = await asyncio.gather(
+        claude, codex, (gh_list, gh_problem) = await asyncio.gather(
             accounts.claude_account(), accounts.codex_account(), accounts.gh_accounts()
         )
+        gh_host = github_host(config, settings)
         if not config.demo:  # the agent brief mentions these
             agent_brief.remember_accounts(settings, claude, codex, gh_list)
         have = mcp_config.server_names(mcp_path)
@@ -1422,6 +1432,13 @@ def create_app(
             },
             "import": [f.public() for f in found if f.name not in have],
             "collector": collector_view(),
+            "github": {
+                "accounts": [a.public() for a in gh_list],
+                "problem": gh_problem,
+                "host": gh_host,
+                "suggested": accounts.default_gh_host(gh_list, gh_host),
+                "enabled": store.connector_enabled(conn, "github"),
+            },
         }
 
     @app.post("/api/setup/import")

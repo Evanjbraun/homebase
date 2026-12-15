@@ -70,6 +70,35 @@ function importStep(s) {
       } }, "Import selected"), out));
 }
 
+// A GitHub Enterprise user's gh is often logged in to their company host only, so offer
+// the hosts gh knows.
+function githubStep(n, s) {
+  const g = s.github;
+  const out = h("span", { class: "form-status", role: "status" });
+  const input = h("input", { class: "input", value: g.host || g.suggested, "aria-label": "GitHub host",
+    placeholder: "github.com or github.example.com" });
+  const hosts = [...new Set(g.accounts.map((a) => a.host))];
+  return step(n, "GitHub (optional)",
+    "Pull requests on Home (review requests, failing checks, requested changes), read through your gh login. GitHub Enterprise works too.",
+    g.accounts.length
+      ? h("ul", { class: "pick-list" }, g.accounts.map((a) => h("li", {},
+          h("strong", {}, a.host),
+          h("span", { class: "hint" }, `${a.login}${a.active ? " (active)" : ""}${a.ok ? "" : " · run gh auth login again"}`),
+          hosts.length > 1 ? h("button", { class: "btn", type: "button", onclick: () => { input.value = a.host; } }, "Use this host") : null)))
+      : h("p", { class: "hint" }, g.problem || "gh isn't logged in. Run `gh auth login`, then come back."),
+    h("div", { class: "form-actions" }, input,
+      h("button", { class: "btn btn-primary", type: "button", onclick: async () => {
+        const host = input.value.trim();
+        try {
+          await api("PUT", "/api/connectors/github/host", { host });
+          if (!g.enabled) await api("PATCH", "/api/connectors/github", { enabled: true });
+          Object.assign(g, { host, enabled: true });
+          setStatus(out, `Saved. GitHub reads ${host}.`);
+        } catch (err) { setStatus(out, err.message, true); }
+      } }, g.enabled ? "Save host" : "Use this host and turn GitHub on"),
+      g.enabled ? h("span", { class: "pill pill-ok" }, "On") : null, out));
+}
+
 function serviceStep(n) {
   return step(n, "Keep it running", null, keepRunning(svc));
 }
@@ -107,7 +136,7 @@ function paint() {
   const n = s.import.length ? 4 : 3;
   mount(body,
     s.config_error ? h("p", { class: "err" }, s.config_error) : null,
-    accountsStep(s), connectorsStep(s), importStep(s), serviceStep(n), briefStep(n + 1), doneRow());
+    accountsStep(s), connectorsStep(s), importStep(s), githubStep(n, s), serviceStep(n + 1), briefStep(n + 2), doneRow());
 }
 
 async function load() {

@@ -805,3 +805,14 @@ table.data th, table.data td { white-space: nowrap; }
   .step > .pdot { display: none; }
   .step-actions { grid-column: 1 / -1; }
 }
+
+/* connectors that aren't signed in: one checklist under the tiles */
+.pill-suggested { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.signin-list { margin-top: 12px; border: 1px dashed var(--border); border-radius: 14px; padding: 0 16px; }
+.signin-list > summary { cursor: pointer; padding: 12px 0; font-size: 13px; color: var(--muted); }
+.signin-body { display: grid; gap: 10px; justify-items: start; padding-bottom: 14px; }
+.signin-body .hint { margin: 0; }
+.signin-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.signin-chips .chip { cursor: default; }
+.chip-suggested { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.signin-off { margin: 0 0 14px; }

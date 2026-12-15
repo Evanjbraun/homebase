@@ -156,7 +156,8 @@ def record_health(
 
 def list_connectors(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT id, enabled, health, health_msg, last_sync_at, config FROM connectors ORDER BY id"
+        "SELECT id, enabled, health, health_msg, last_sync_at, config, first_found, last_found"
+        " FROM connectors ORDER BY id"
     )
     out = []
     for r in rows:

@@ -12,7 +12,7 @@ from typing import Any
 
 from . import accounts, agent_brief, mcp_config, service, setup
 from .brain.providers.claude_cli import MCP_WAIT_S
-from .collector import classify_tool, effective_config, known_tools, tool_server
+from .collector import classify_tool, effective_config, known_tools, pretty_server, tool_server
 from .scan import ScanReport, report_lines
 from .settings import Config, RuntimeSettings, github_host
 
@@ -133,15 +133,22 @@ class Wizard:
                 "   No new connectors with read tools. Turn them on later on the Connectors page.\n"
             )
             return []
+        # Suggested connectors (messages and work) first, and picked by default.
+        ready.sort(key=lambda n: not setup.is_suggested(n))
         suggestions: list[dict[str, Any]] = []
+        picked: list[str] = []
         for name in ready:
             sug = setup.suggest_source(name, taken | {s["name"] for s in suggestions})
             suggestions.append(sug)
+            mark = "  (suggested)" if setup.is_suggested(name) else ""
+            if mark:
+                picked.append(str(len(suggestions)))
             self.out(
-                f"   [{len(suggestions)}] {name:<34} → {sug['name']}: {', '.join(sug['kinds'])}"
+                f"   [{len(suggestions)}] {pretty_server(name):<28} {', '.join(sug['kinds'])}{mark}"
             )
         chosen = []
-        for i in _pick(self.ask, "   Turn on which?", len(suggestions), "all"):
+        default = ",".join(picked) or "none"
+        for i in _pick(self.ask, "   Turn on which?", len(suggestions), default):
             sug = suggestions[i]
             look = self.ask(f"   {sug['name']}: what to look for [{sug['look_for']}]: ").strip()
             chosen.append({**sug, "look_for": look or sug["look_for"]})

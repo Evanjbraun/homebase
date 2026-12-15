@@ -83,7 +83,7 @@ look_for = "Anything from my manager, in Slack or mail"
 
 To pin a source to exact tools, list them: `tools = ["mcp__server__tool", ...]` (you can
 use both). Naming a tool vouches that it only reads, so it's allowed even when its name
-isn't a recognized read; a name with a write word is still refused.
+isn't a recognized read; a name whose first verb writes is still refused.
 
 ## Isolation hides your own MCP servers
 
@@ -120,9 +120,9 @@ CLI reported are kept.
 It prints the account content goes to, every server with its status and what to do
 (`pending`: scan again or wait longer; `failed`: check its command or URL; `missing-env`:
 a `${VAR}` that isn't set), the servers hidden by isolation, and each tool as **read**,
-**refused** (a write word), or **unknown** (used only if you name it). Connectors you
+**refused** (its first verb writes), or **unknown** (used only if you name it). Connectors you
 never signed in to (`needs-auth`) or turned off in Claude (`disabled`) are your choice,
-not failures: they're summed up in one line each and don't change the exit code. It
+not failures: they're counted, one line each (`--all` lists them), and don't change the exit code. It
 **fails loudly**: when a server that should work doesn't, it ends with a `FAILED:` block
 on stderr naming each one and what to do. Exit code: **0** every server that should work
 is connected, **1** no MCP tools loaded (or the scan failed), **2** some tools loaded but
@@ -133,8 +133,10 @@ its tools are `mcp__claude_ai_Google_Calendar__...`, so Homebase uses
 `claude_ai_Google_Calendar` everywhere (sources' `servers` too).
 
 **How the allowlist is built (plain code):** every tool the CLI loaded from a listed
-server **whose name says it only reads** (`get`, `list`, `search`, `read`, `fetch`, `find`,
-`query`, `view`, `history`, ...) and has no write word. Homebase remembers the tool names
+server **whose name says it only reads**: the first verb decides (`get`, `list`, `search`,
+`read`, `fetch`, `browse`, ...), since later words are its object, so
+`browse_change_events` reads. Joined verbs (`get_or_create`) write if either does, and a
+read noun (`history`) never outranks a write verb. Homebase remembers the tool names
 in SQLite (`mcp_servers`) and refreshes them after every run. A server that was still
 connecting during a run keeps the tools remembered for it, so a slow server never empties
 a source. Changing `mcp.json` marks the list stale, so the next run looks again.
@@ -157,10 +159,10 @@ a source. Changing `mcp.json` marks the list stale, so the next run looks again.
 
 This is the only place Homebase lets a model call tools, so it's locked down:
 
-- **Read tools only, by allowlist.** A tool Homebase picks up from a server must have a
-  read word in its name and no write word; anything unfamiliar is left out. A write word (`send`, `post`, `create`, `update`, `delete`, `reply`, `draft`,
-  `schedule`, `archive`, `move`, `mark`, `add`, `react`, `run`, `authenticate`, ...) is
-  refused everywhere, even in `tools`: there it's an error on the Connectors page.
+- **Read tools only, by allowlist.** A tool Homebase picks up from a server must start
+  with a read verb; anything unfamiliar is left out. A tool whose first verb writes
+  (`send`, `post`, `create`, `update`, `delete`, `reply`, `draft`, `mark`, `add`, `run`,
+  ...) is refused everywhere, even in `tools`: there it's an error on the Connectors page.
 - **Certain kinds use rules, not Haiku.** Meetings get a fixed judgment (shown in Next
   Up, never a task), whatever the model said.
 - **Nothing else is reachable.** The CLI runs with no built-in tools (`--tools ""`: no
@@ -190,5 +192,5 @@ This is the only place Homebase lets a model call tools, so it's locked down:
 - It costs model calls to fetch, which normal connectors never do. Haiku at medium effort
   keeps it cheap; the Spend card and Analytics page show it under the `collect` feature.
 - Tools are judged by name (the CLI doesn't pass on MCP annotations). If a genuine read
-  tool shows as unknown, name it in the source's `tools`; if it's refused, its name has
-  a write word: tell us which one.
+  tool shows as unknown, name it in the source's `tools`; if it's refused, its first verb
+  writes: tell us which one.

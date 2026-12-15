@@ -100,13 +100,26 @@ def write_word(tool: str) -> str | None:
     return next((w for w in _words(tool) if w in WRITE_WORDS), None)
 
 
+# Read words that are nouns, not verbs: they never decide ahead of a write verb.
+READ_NOUNS = frozenset({"history", "info", "details"})
+# Words that join two verbs (get_or_create): then any write word wins.
+JOINERS = frozenset({"and", "or", "then"})
+
+
 def classify_tool(tool: str) -> tuple[Verdict, str | None]:
-    """("write", verb) if the name has a write word; ("read", word) if it has a read word
-    and no write word; ("unknown", None) otherwise. Write words win: get_or_create writes."""
-    if verb := write_word(tool):
+    """The first verb decides, since later words are its object: list_create_requests
+    reads, history_purge writes. Joined verbs (get_or_create) write if either does. With
+    no verb, a read noun (channel_history) reads; anything else is ("unknown", None)."""
+    words = _words(tool)
+    if JOINERS & set(words) and (verb := write_word(tool)):
         return "write", verb
-    word = next((w for w in _words(tool) if w in READ_WORDS), None)
-    return ("read", word) if word else ("unknown", None)
+    for w in words:
+        if w in WRITE_WORDS:
+            return "write", w
+        if w in READ_WORDS and w not in READ_NOUNS:
+            return "read", w
+    noun = next((w for w in words if w in READ_NOUNS), None)
+    return ("read", noun) if noun else ("unknown", None)
 
 
 def tool_counts(tools: list[str]) -> dict[str, int]:
@@ -330,7 +343,8 @@ class CollectorSource:
         for t in tools:
             if not _TOOL_RE.match(t):
                 raise ValueError(f"{name}: {t!r} isn't an MCP tool name (mcp__<server>__<tool>)")
-            if verb := write_word(t):
+            verdict, verb = classify_tool(t)
+            if verdict == "write":
                 raise ValueError(
                     f"{name}: {t!r} looks like a write tool ({verb!r}); only read tools are allowed"
                 )
@@ -560,6 +574,19 @@ def build_prompt(
 
 
 # ---------------------------------------------------------------- run
+
+THIN_READ = 1  # a message source's first read finding this many or fewer is suspicious
+
+
+def thin_first_read(src: CollectorSource, first_found: int | None, last_found: int | None) -> bool:
+    """Its first and latest reads found almost nothing, so it may read too little. Only
+    message sources count: a quiet calendar day is normal."""
+    return (
+        src.window == "new"
+        and first_found is not None
+        and first_found <= THIN_READ
+        and (last_found or 0) <= THIN_READ
+    )
 
 
 @dataclass
@@ -832,8 +859,16 @@ def _store_source(
             out.task_ids.extend(suggest_tasks(conn, row["id"], actions))
     out.changed_ids.extend(i for i in changed if i not in out.changed_ids)
     health = ConnectorHealth("ok")
+    first = conn.execute("SELECT first_found FROM connectors WHERE id = ?", (src.id,)).fetchone()
+    if first is not None and first["first_found"] is None:
+        span = "in the last 24 hours" if src.window == "new" else "in the next 24 hours"
+        out.notes.append(f"{src.name}: first read found {len(items)} item(s) {span}")
     store.record_health(conn, src.id, health, synced=True)
-    conn.execute("UPDATE connectors SET cursor = ? WHERE id = ?", (_iso(now), src.id))
+    conn.execute(
+        "UPDATE connectors SET cursor = ?, last_found = ?, first_found = COALESCE(first_found, ?)"
+        " WHERE id = ?",
+        (_iso(now), len(items), len(items), src.id),
+    )
     out.health[src.id] = health
 
 

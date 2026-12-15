@@ -276,3 +276,37 @@ def test_demo_saves_nothing(tmp_path: Path, stubs: list[FoundServer]) -> None:
 
 def test_setup_done_dismisses(client: TestClient) -> None:
     assert client.post("/api/setup/done", headers=H).json()["needed"] is False
+
+
+def test_setup_offers_the_github_host_gh_knows(client: TestClient) -> None:
+    g = client.get("/api/setup", headers=H).json()["github"]
+    assert g["accounts"] == [{"host": "ghe.corp.com", "login": "me", "active": True, "ok": True}]
+    assert g["host"] is None and g["suggested"] == "ghe.corp.com" and g["enabled"] is False
+
+
+def test_turning_github_on_takes_the_host_from_gh(client: TestClient) -> None:
+    r = client.patch("/api/connectors/github", headers=H, json={"enabled": True})
+    assert r.status_code == 200
+    settings = client.app.state.settings  # type: ignore[attr-defined]
+    assert settings.get("connectors.github.host") == "ghe.corp.com"
+    g = client.get("/api/setup", headers=H).json()["github"]
+    assert g["host"] == "ghe.corp.com" and g["enabled"] is True
+
+
+def test_connector_view_marks_suggested_and_thin_reads(client: TestClient) -> None:
+    conn = _conn(client)
+    upsert_server(
+        conn, "claude_ai_Slack", status="connected", tools=["mcp__claude_ai_Slack__search"]
+    )
+    upsert_server(conn, "claude_ai_Figma", status="connected", tools=["mcp__claude_ai_Figma__get"])
+    view = client.get("/api/collector", headers=H).json()
+    assert {s["name"]: s["suggested"] for s in view["servers"]} == {
+        "claude_ai_Figma": False,
+        "claude_ai_Slack": True,
+    }
+    client.put("/api/collector/servers/claude_ai_Slack", headers=H, json={"on": True})
+    conn.execute("UPDATE connectors SET first_found = 0, last_found = 0 WHERE id = 'agent:slack'")
+    (src,) = [
+        s for s in client.get("/api/collector", headers=H).json()["sources"] if s["name"] == "slack"
+    ]
+    assert src["first_found"] == 0 and src["thin"] is True

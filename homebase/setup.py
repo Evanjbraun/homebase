@@ -11,16 +11,26 @@ import sys
 from typing import Any
 
 from . import store
-from .collector import CollectorSource, load_collector_config, save_source
+from .collector import (
+    CollectorConfig,
+    CollectorSource,
+    effective_config,
+    load_collector_config,
+    pretty_server,
+    save_source,
+)
 from .connectors.github import normalize_host
 from .settings import RuntimeSettings
 
 MIN_PYTHON = (3, 11)
 # Server name -> what to collect from it. First match wins; the user can edit any of it.
+# "suggested": it carries messages or work for you (chat, email, meetings, tickets,
+# incidents), so Setup suggests it. The rest are listed, not suggested.
 PRESETS: list[tuple[str, dict[str, Any]]] = [
     (
         r"slack",
         {
+            "suggested": True,
             "kinds": ["dm", "mention", "announcement"],
             "look_for": "DMs and group DMs to me, @mentions of me, and posts in announcement"
             " channels",
@@ -28,11 +38,16 @@ PRESETS: list[tuple[str, dict[str, Any]]] = [
     ),
     (
         r"teams",
-        {"kinds": ["chat", "mention"], "look_for": "Teams chats and @mentions waiting on me"},
+        {
+            "suggested": True,
+            "kinds": ["chat", "mention"],
+            "look_for": "Teams chats and @mentions waiting on me",
+        },
     ),
     (
         r"calendar",
         {
+            "suggested": True,
             "kinds": ["meeting"],
             "window": "upcoming",
             "look_for": "My meetings, with the join link if there is one",
@@ -41,14 +56,25 @@ PRESETS: list[tuple[str, dict[str, Any]]] = [
     (
         r"gmail|outlook|mail|m365|microsoft",
         {
+            "suggested": True,
             "kinds": ["email"],
             "look_for": "Inbox email to me that needs a reply or an action. Skip newsletters,"
             " receipts, and automated notifications.",
         },
     ),
     (
-        r"jira|linear|asana|servicenow|monday|clickup|trello|shortcut|gitlab|github",
+        r"pagerduty|opsgenie|incident|firehydrant|rootly",
         {
+            "suggested": True,
+            "kinds": ["ticket"],
+            "look_for": "Incidents assigned to me or paging my team: newly triggered, escalated,"
+            " or still open",
+        },
+    ),
+    (
+        r"jira|atlassian|linear|asana|servicenow|monday|clickup|trello|shortcut|gitlab|github",
+        {
+            "suggested": True,
             "kinds": ["ticket", "mention"],
             "look_for": "Issues and tickets assigned to me, and comments that mention me",
         },
@@ -102,8 +128,17 @@ def source_name(server: str, taken: set[str]) -> str:
     return name
 
 
+def _preset(server: str) -> dict[str, Any]:
+    return next((p for pat, p in PRESETS if re.search(pat, server, re.I)), DEFAULT_PRESET)
+
+
+def is_suggested(server: str) -> bool:
+    """Whether Setup suggests reading this connector: it carries messages or work."""
+    return bool(_preset(server).get("suggested"))
+
+
 def suggest_source(server: str, taken: set[str]) -> dict[str, Any]:
-    preset = next((p for pat, p in PRESETS if re.search(pat, server, re.I)), DEFAULT_PRESET)
+    preset = _preset(server)
     return {
         "name": source_name(server, taken),
         "servers": [server],
@@ -142,3 +177,49 @@ def apply(
         conn.execute("ROLLBACK")
         raise
     return saved
+
+
+# ---------------------------------------------------------------- one connector's switch
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def find_server(names: list[str], query: str) -> str | None:
+    """The connector a person means: its name (claude_ai_Slack), its label (Slack), or
+    part of its name, if only one matches."""
+    q = _norm(query)
+    if not q:
+        return None
+    for n in names:
+        if q in (_norm(n), _norm(pretty_server(n))):
+            return n
+    partial = [n for n in names if q in _norm(n)]
+    return partial[0] if len(partial) == 1 else None
+
+
+def ui_sources(cfg: CollectorConfig) -> dict[str, CollectorSource]:
+    """Server -> the UI source that reads just it: its on/off switch."""
+    out: dict[str, CollectorSource] = {}
+    for src in cfg.sources:
+        if src.origin == "ui" and len(src.servers) == 1 and not src.tools:
+            out.setdefault(src.servers[0], src)
+    return out
+
+
+def switch_server(
+    conn: sqlite3.Connection, settings: RuntimeSettings, raw: dict[str, Any], server: str, on: bool
+) -> str | None:
+    """A Claude connector's on/off switch. On makes (or re-enables) a source for it and
+    turns reading on; off pauses it. Returns the source's name, or None if it has none."""
+    cfg = effective_config(raw, conn, settings.get("collector.enabled"))
+    src = ui_sources(cfg).get(server)
+    if src is None and on:
+        src = save_source(conn, suggest_source(server, {s.name for s in cfg.sources}))
+    if src is None:
+        return None
+    store.set_connector_enabled(conn, src.id, on)
+    if on and not cfg.enabled:
+        settings.set("collector.enabled", True)
+    return src.name

@@ -10,13 +10,23 @@ and architecture.
 homebase setup                 # first time: accounts, Claude connectors, login service, agent brief
 homebase                       # start it (the browser opens; Setup opens if nothing is set up)
 homebase --demo                # fake data and sample usage, no accounts needed
+homebase --background          # start detached: keeps running after the terminal closes
+homebase stop                  # stop the Homebase started with --background
 homebase tools                 # MCP scan: servers and tools; fails loudly, naming what isn't ready
-homebase doctor                # environment report; never prints secrets
+homebase connectors            # Claude connectors, on or off, and what each read found
+homebase connectors on NAME... # switch connectors on (off NAME... to pause them)
+homebase doctor                # environment report; never prints secrets (~ optional, ! problem)
 homebase service install       # run in the background, started at login (uninstall | status)
 ```
 
-Options: `--port N` (default 8765), `--data-dir PATH`, `--no-browser`, `--log-file PATH`.
+Options: `--port N` (default 8765), `--data-dir PATH`, `--no-browser`, `--log-file PATH`,
+`--all` (`tools` and `connectors` list signed-out connectors too; `tools` lists every tool).
+With `--data-dir`, temporary folders go inside it too.
 If the port is taken, Homebase says by what: if it's Homebase itself, it opens that one.
+
+`homebase --background` runs until you log out, restart, or run `homebase stop`. It writes
+its process id to `homebase.pid` in the data folder and logs to `homebase.log`. On Windows
+it also leaves the terminal's job where allowed, so closing the terminal doesn't end it.
 
 **Keep it running.** Started from a terminal, Homebase stops when the terminal closes.
 **Install login service** (Setup or Settings, or `homebase service install`) runs it at
@@ -100,6 +110,8 @@ notifications = true   # include unread GitHub notifications
 **Any MCP server** (Jira, Linear, ServiceNow, Confluence, Gmail, …) becomes a source without code changes: register it in `mcp.json` (same shape as Claude Desktop/Code), then add a `[[connectors.mcp]]` entry naming the tool, its arguments, and a field map or a small mapper module. **RSS/Atom** feeds go to Company Announcements. See **[docs/add-a-source.md](add-a-source.md)**. These MCP calls run only in the connector layer during sync, never inside a model call.
 
 **How the agent collector reads.** One `claude -p` run reads what's new since the last run (24 hours at most; calendars read the next 24 hours) and decides what goes to **Action Items**. It's the only place a model calls tools, and only read tools; the guardrails are in **[docs/agent-collector.md](agent-collector.md)**.
+
+**Which tools count as reads.** The first verb in a tool's name decides: `list_create_requests` reads, `history_purge` and `send_message` write. Joined verbs (`get_or_create`) write if either does. A name with no verb reads only with a read noun (`channel_history`); anything else is unknown and used only if you name it.
 
 Every sync records honest health: `ok`, `needs_auth`, `forbidden`, `rate_limited`, or `error`, with the exact message.
 

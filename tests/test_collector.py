@@ -22,10 +22,12 @@ from homebase.brain.providers.fake import FakeProvider
 from homebase.collector import (
     CollectorConfig,
     CollectorSource,
+    classify_tool,
     known_tools,
     load_collector_config,
     register_sources,
     run_collect,
+    thin_first_read,
     tool_server,
     upsert_server,
     window_for,
@@ -676,3 +678,55 @@ def test_server_with_no_read_tools_fails_without_a_run(tmp_path: Path) -> None:
     slack = env.connector("agent:slack")
     assert slack["health"] == "error" and "no read tools" in slack["health_msg"]
     assert fake.calls == 0 and out.all_failed
+
+
+@pytest.mark.parametrize(
+    ("tool", "verdict"),
+    [
+        ("mcp__claude_ai_PagerDuty__browse_change_events", "read"),  # "change" is its object
+        ("mcp__jira__list_create_requests", "read"),
+        ("mcp__slack__get_upload_url", "read"),
+        ("mcp__slack__channel_history", "read"),  # a read noun, no verb
+        ("mcp__claude_ai_Slack__slack_send_message", "write"),
+        ("mcp__x__history_purge", "write"),  # a noun first never decides
+        ("mcp__x__get_or_create_user", "write"),  # joined verbs: a write wins
+        ("mcp__x__search_and_replace", "write"),
+        ("mcp__gmail__mark_as_read", "write"),
+        ("mcp__x__foo_bar", "unknown"),
+    ],
+)
+def test_the_first_verb_decides_read_or_write(tool: str, verdict: str) -> None:
+    assert classify_tool(tool)[0] == verdict
+
+
+def test_named_tools_use_the_same_rule() -> None:
+    src = CollectorSource.from_dict(
+        {"name": "pd", "tools": ["mcp__pd__browse_change_events"], "look_for": "incidents"}
+    )
+    assert src.tools == ("mcp__pd__browse_change_events",)
+    with pytest.raises(ValueError, match="looks like a write tool"):
+        CollectorSource.from_dict(
+            {"name": "pd", "tools": ["mcp__pd__ack_and_resolve"], "look_for": "x"}
+        )
+
+
+def test_reads_record_what_they_found_and_a_thin_first_read_is_flagged(tmp_path: Path) -> None:
+    fake = FakeProvider(agent_output=answer(slack=[item("1")]))
+    env = Env(tmp_path, fake)
+    out = env.collect()
+    row = env.connector("agent:slack")
+    assert (row["first_found"], row["last_found"]) == (1, 1)
+    assert "slack: first read found 1 item(s) in the last 24 hours" in out.notes
+    slack = env.cfg.source("agent:slack")
+    assert slack is not None and thin_first_read(slack, 1, 1)
+
+    env.clock.t = NOW + timedelta(minutes=30)
+    later = (NOW + timedelta(minutes=20)).isoformat()
+    fake.agent_output = answer(slack=[item(str(n), received_at=later) for n in range(2, 6)])
+    out = env.collect()
+    row = env.connector("agent:slack")
+    assert (row["first_found"], row["last_found"]) == (1, 4)  # the first read stays
+    assert not any("first read" in n for n in out.notes)
+    assert not thin_first_read(slack, 1, 4)  # later reads found plenty
+    calendar = env.cfg.source("agent:calendar")
+    assert calendar is not None and not thin_first_read(calendar, 0, 0)  # a quiet day is normal

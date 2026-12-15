@@ -15,7 +15,7 @@ from homebase.db import open_db
 from homebase.mcp_config import FoundServer
 from homebase.scan import ScanReport, ServerReport
 from homebase.settings import Config, RuntimeSettings, load_config
-from homebase.setup_wizard import report_lines, run_wizard
+from homebase.setup_wizard import Wizard, report_lines, run_wizard
 
 
 def test_python_report() -> None:
@@ -195,7 +195,7 @@ def test_wizard_saves_chosen_connectors_and_github_host(tmp_path: Path) -> None:
     assert not (tmp_path / "config.toml").exists()  # config.toml is yours alone
     text = "\n".join(out)
     assert "content they read goes to claude.ai (max) as me@x.dev" in text
-    assert "Not signed in (not counted): Jira" in text  # listed, but not as a failure
+    assert "1 not signed in (not counted)" in text  # counted, but not as a failure
     brief = (tmp_path / "agents.md").read_text(encoding="utf-8")
     assert "ghe.corp.com" in brief and "Slack" in brief  # the agent brief knows the setup
 
@@ -244,3 +244,62 @@ def test_report_lines_mention_hidden_servers() -> None:
     report.hidden = [FoundServer("user:pg", "postgres", "Claude Desktop", "x", {})]
     text = "\n".join(report_lines(report))
     assert "postgres" in text and "Hidden:" in text
+
+
+# ---------------------------------------------------------------- suggestions and switches
+
+
+def test_only_message_connectors_are_suggested() -> None:
+    for name in ("claude_ai_Slack", "claude_ai_Gmail", "claude_ai_Google_Calendar",
+                 "claude_ai_Atlassian", "claude_ai_PagerDuty", "teams"):  # fmt: skip
+        assert setup.is_suggested(name), name
+    for name in ("claude_ai_Figma", "claude_ai_Canva", "claude_ai_Notion", "my_files"):
+        assert not setup.is_suggested(name), name
+    pd = setup.suggest_source("claude_ai_PagerDuty", set())
+    assert pd["kinds"] == ["ticket"] and "Incidents" in pd["look_for"]
+
+
+def test_find_server_by_name_label_or_unique_part() -> None:
+    names = ["claude_ai_Slack", "claude_ai_Google_Calendar", "claude_ai_Google_Drive", "my_files"]
+    assert setup.find_server(names, "slack") == "claude_ai_Slack"
+    assert setup.find_server(names, "Google Calendar") == "claude_ai_Google_Calendar"
+    assert setup.find_server(names, "drive") == "claude_ai_Google_Drive"
+    assert setup.find_server(names, "my-files") == "my_files"
+    assert setup.find_server(names, "google") is None  # two match: say which
+    assert setup.find_server(names, "  ") is None
+
+
+def test_switch_server_makes_then_reuses_its_source(tmp_path: Path) -> None:
+    config, conn, settings = _db(tmp_path)
+    settings.set("collector.enabled", False)
+    assert setup.switch_server(conn, settings, config.raw, "claude_ai_Slack", False) is None
+    assert setup.switch_server(conn, settings, config.raw, "claude_ai_Slack", True) == "slack"
+    assert store.connector_enabled(conn, "agent:slack") and settings.get("collector.enabled")
+    assert setup.switch_server(conn, settings, config.raw, "claude_ai_Slack", False) == "slack"
+    assert not store.connector_enabled(conn, "agent:slack")
+    assert setup.switch_server(conn, settings, config.raw, "claude_ai_Slack", True) == "slack"
+    assert [s.name for s in effective_config({}, conn).sources] == ["slack"]  # no duplicate
+
+
+def test_wizard_picks_only_message_connectors_by_default(tmp_path: Path) -> None:
+    config, conn, settings = _db(tmp_path)
+    report = ScanReport(
+        servers=[
+            ServerReport("claude_ai_Figma", "connected", "claude.ai connector",
+                         ["mcp__claude_ai_Figma__get_file"]),
+            ServerReport("claude_ai_Slack", "connected", "claude.ai connector",
+                         ["mcp__claude_ai_Slack__slack_search_messages"]),
+        ]
+    )  # fmt: skip
+    asked: list[str] = []
+    out: list[str] = []
+
+    def ask(question: str) -> str:
+        asked.append(question)
+        return ""  # Enter: the default
+
+    chosen = Wizard(config, conn, settings, ask, out.append).connectors(report)
+    assert [c["servers"] for c in chosen] == [["claude_ai_Slack"]]
+    assert "[1]" in asked[0]  # Slack is listed first and picked; Figma isn't
+    assert any("Slack" in line and "(suggested)" in line for line in out)
+    assert any("Figma" in line and "(suggested)" not in line for line in out)

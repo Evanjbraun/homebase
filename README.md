@@ -67,6 +67,21 @@ homebase
 Homebase opens at http://127.0.0.1:8765/. If you use pipx instead:
 `pipx install --python python3.11 git+https://github.com/Evanjbraun/homebase`.
 
+**No uv or pipx, or want everything in one folder?** A plain virtual environment works with
+any Python 3.11 or newer (on a Mac whose `python3` is older, Homebrew's `python3.12`):
+
+```sh
+python3.12 -m venv ~/homebase/venv
+~/homebase/venv/bin/pip install git+https://github.com/Evanjbraun/homebase
+~/homebase/venv/bin/homebase setup --data-dir ~/homebase/data
+```
+
+On Windows, use `py -3.12 -m venv %USERPROFILE%\homebase\venv` and `venv\Scripts\` for
+`venv/bin/`. With `--data-dir`, Homebase keeps all its files in that folder, temporary ones
+too (`claude` keeps its own where it always does). To keep it that way, skip the login
+service and agent brief linking in Setup, and start it with
+`homebase --background --data-dir ~/homebase/data`.
+
 To look around first, run `homebase --demo`: sample data, no accounts.
 
 ## Set it up
@@ -79,25 +94,30 @@ The Setup page (or `homebase setup` in a terminal) walks you through it:
    app registrations or tokens.
 3. **More tools.** Optionally import MCP servers from your Claude Code or Claude Desktop
    settings.
-4. **Keep it running.** Install the login service so Homebase starts when you log in and
+4. **GitHub.** Optionally show your pull requests, through your `gh` login. GitHub
+   Enterprise works too.
+5. **Keep it running.** Install the login service so Homebase starts when you log in and
    runs in the background. It's per user and needs no admin rights.
-5. **Your agent brief.** Optionally write a short note about you for the coding agents you
+6. **Your agent brief.** Optionally write a short note about you for the coding agents you
    start.
 
 Then fill in `profile.md` in Homebase's data folder: your role, manager, VIPs, and current
-projects. Homebase uses it to judge what's important. For pull requests, turn on GitHub
-under Connectors → Advanced. It uses your `gh` login.
+projects. Homebase uses it to judge what's important.
 
 ## Everyday commands
 
 ```sh
 homebase                   # start it and open the browser
+homebase --background      # start it so it keeps running after you close the terminal
+homebase stop              # stop the one started with --background
+homebase connectors        # list your Claude connectors; `on NAME` / `off NAME` switches them
 homebase tools             # check your Claude connectors: what works, and what doesn't and why
 homebase doctor            # check your setup (never prints secrets)
-homebase service install   # run at login (also: uninstall, status)
+homebase service install   # start it at every login (also: uninstall, status)
 ```
 
-Options: `--port N` (default 8765), `--data-dir PATH`, `--no-browser`.
+Options: `--port N` (default 8765), `--data-dir PATH`, `--no-browser`, `--all` (`tools`
+and `connectors` list everything).
 
 ## Your data, your control
 

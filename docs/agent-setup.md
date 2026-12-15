@@ -29,6 +29,8 @@ Install from GitHub as in step 2. The clone is only for working on the code (see
   waits for answers you can't give. Use the commands below and the Setup page instead.
 - Don't edit Homebase's `config.toml` or database. Everything here goes through its commands
   and the Setup page.
+- Don't use browser automation or a browser extension. To show your user a page, open it
+  with the OS or give them the link.
 
 ## 1. See what's installed
 
@@ -51,7 +53,25 @@ Show your user a short table of what you found.
 
 ## 2. Install Homebase
 
-If uv isn't installed, **ask** before installing it:
+**If you may only write inside certain folders** (a sandbox, or your user wants everything
+in one place), skip uv and pipx: they install into their own folders. Use a virtual
+environment in an allowed folder, and pass every `homebase` command a `--data-dir` inside
+it. Homebase then writes only there, temporary files included (`claude` still keeps its own
+files where it always does):
+
+```sh
+python3.12 -m venv <folder>/venv          # any Python 3.11+; Windows: py -3.12 -m venv <folder>\venv
+<folder>/venv/bin/pip install git+https://github.com/Evanjbraun/homebase
+<folder>/venv/bin/homebase doctor --data-dir <folder>/data
+```
+
+If the system Python is older than 3.11 (macOS's often is), use one that's already
+installed, such as Homebrew's `python3.12`; **ask** before installing one. This route also
+works when your user doesn't want uv or pipx. In this mode, skip the login service (use
+`--background` in step 5), linking the agent brief, and importing MCP servers from Claude's
+settings: those read or write outside the folder.
+
+Otherwise, if uv isn't installed, **ask** before installing it:
 
 - macOS / Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - Windows: `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
@@ -74,9 +94,10 @@ call it by its full path until then (`uv tool dir --bin` shows the folder).
 homebase doctor
 ```
 
-It lists the data folder, the CLIs it found, and which optional pieces are set up. It never
-prints secrets. Lines starting with `!` are problems. Fix the ones you can (ask first if a
-fix installs something) and report the rest.
+It lists the data folder, the CLIs it found, and which optional pieces are set up, including
+the GitHub host `gh` is logged in to. It never prints secrets. Lines starting with `!` are
+problems (exit 1); `~` marks optional things that aren't set up, like Codex. Fix the
+problems you can (ask first if a fix installs something), and report the rest.
 
 ## 4. Check the Claude login and connectors
 
@@ -94,37 +115,44 @@ This makes one small Haiku call on your user's own Claude subscription and waits
 - **2:** a server isn't ready. The output names it and says why (a missing secret, a server
   that didn't start). Report it; it doesn't block the rest of setup.
 
-Connectors listed as "not signed in" or "turned off in Claude" aren't failures. If your user
-wants one, they connect it at claude.ai → Settings → Connectors, and you scan again.
+Connectors that aren't signed in or are turned off in Claude aren't failures; they're only
+counted (`--all` lists them). If your user wants one, they connect it at
+https://claude.ai/settings/connectors, and you scan again.
 
 ## 5. Keep it running
 
-**Ask:** "Should Homebase run in the background and start when you log in? It's a per-user
-login service with no admin rights, and `homebase service uninstall` removes it."
+**Ask:** "Should Homebase start every time you log in? It's a per-user login service with
+no admin rights, and `homebase service uninstall` removes it."
 
 - **Yes:** run `homebase service install`, then `homebase service status`.
-- **No:** tell them to start it with `homebase` when they want it. It stops when that
-  terminal closes.
+- **No, or you may only write inside certain folders:** run `homebase --background`. It
+  keeps running after the terminal closes, until they log out or run `homebase stop`.
 
 Homebase listens on http://127.0.0.1:8765/. If that port is taken, it says by what. Use
 `--port N` on `homebase` and on `homebase service install`.
 
 ## 6. Hand over to the Setup page
 
-Open http://127.0.0.1:8765/#/setup in your user's browser (`start <url>` on Windows,
-`open <url>` on macOS, `xdg-open <url>` on Linux), or give them the link. Tell them what
-`homebase tools` found, then walk them through the page. They:
+Open http://127.0.0.1:8765/#/setup with the OS (`start <url>` on Windows, `open <url>` on
+macOS, `xdg-open <url>` on Linux), or give them the link. Tell them what `homebase tools`
+found, then walk them through the page. They:
 
 1. **Switch on the connectors to read.** Each is read with read-only tools every 30 minutes.
+   Suggested ones carry messages or work (chat, email, meetings, tickets, incidents). If
+   they'd rather tell you which, `homebase connectors` lists them and
+   `homebase connectors on slack gmail` switches on the ones they name. Switch on only the
+   ones they pick.
 2. **Import MCP servers** from their Claude Code or Claude Desktop settings, if they want
    those too. Secrets become `${VAR}` references or go to the OS keyring, never into a file.
-3. **Write their agent brief** (agents.md), a short note about them for the coding agents
+3. **Set up GitHub** (optional) for pull requests on Home. The page shows the hosts `gh` is
+   logged in to; one click saves the host and turns GitHub on.
+4. **Write their agent brief** (agents.md), a short note about them for the coding agents
    they start. Linking it to Claude Code or Codex is a switch in Settings, if they want it.
-4. **Click Done.**
+5. **Click Done.**
 
-For pull requests on Home (reviews, failing checks, requested changes), the built-in GitHub
-connector reads them through `gh`. It's under Connectors → Advanced, where GitHub Enterprise
-users also set their host.
+A minute or two after a connector is switched on, run `homebase connectors` to see what its
+first read found. If it found 0 or 1 items and your user expected more, say so: they can
+test it or edit what it looks for on the Connectors page.
 
 ## 7. Optional: their profile
 

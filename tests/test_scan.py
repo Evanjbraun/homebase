@@ -81,6 +81,10 @@ def test_signed_out_and_turned_off_servers_are_not_failures() -> None:
         "claude_ai_Google_Drive",
     ]
     text = "\n".join(report_lines(report))
+    assert "2 not signed in (not counted)" in text and "Gmail" not in text  # a count
+    assert "1 turned off in Claude (not counted)" in text
+    assert "https://claude.ai/settings/connectors" in text and "`--all` lists them" in text
+    text = "\n".join(report_lines(report, show_all=True))
     assert "Not signed in (not counted): Gmail, Google Drive" in text
     assert "Turned off in Claude (not counted): Asana" in text
     assert "claude_ai_Gmail" not in text  # one summary line, not a row per connector

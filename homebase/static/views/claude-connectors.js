@@ -6,7 +6,8 @@
 import { api } from "../api.js";
 import { h, setStatus, timeAgo } from "../dom.js";
 
-export const ui = { editing: null, results: new Map(), scanning: false, scanNote: null };
+export const ui = { editing: null, results: new Map(), scanning: false, scanNote: null, signInOpen: false };
+const SIGN_IN_URL = "https://claude.ai/settings/connectors";
 export const rerender = () => document.dispatchEvent(new CustomEvent("homebase:rerender"));
 
 const STATUS = {
@@ -177,11 +178,16 @@ function serverRow(view, sv) {
   const editing = ui.editing && ui.editing.key === sv.name;
   const detail = [`${sv.counts.read} read tool${sv.counts.read === 1 ? "" : "s"}`, sv.origin || "Claude"];
   if (src?.last_sync_at && sv.on) detail.push(`read ${timeAgo(src.last_sync_at)}`);
+  if (src?.last_found != null && sv.on) detail.push(`found ${src.last_found}`);
+  const suggested = !sv.on && sv.suggested && sv.counts.read > 0;
   return serverTile({ on: sv.on, editing },
-    h("strong", { class: "server-name" }, sv.label), serverSwitch(sv), [statusPill(sv.status)],
+    h("strong", { class: "server-name" }, sv.label), serverSwitch(sv),
+    [statusPill(sv.status), suggested ? h("span", { class: "pill pill-suggested", title: "It carries messages or work for you" }, "Suggested") : null],
     h("div", { class: "server-main" },
       h("p", { class: "hint" }, detail.join(" · ")),
       src && sv.on ? h("p", { class: "hint" }, `Looks for: ${src.look_for}`) : null,
+      src?.thin && sv.on ? h("p", { class: "note-warn" },
+        `Its first read found only ${src.first_found} item${src.first_found === 1 ? "" : "s"} in 24 hours. Expected more? Use Test now, or Edit what it looks for.`) : null,
       sv.note && sv.status !== "connected"
         ? h("p", { class: OFF.has(sv.status) && !sv.on ? "hint" : "note-warn" }, sv.note) : null,
       src?.health_msg && sv.on && src.health !== "ok" ? h("p", { class: "err" }, src.health_msg) : null,
@@ -200,7 +206,29 @@ export function serverList(view, onChange) {
       h("button", { class: "btn btn-primary", type: "button", disabled: ui.scanning, onclick: () => scan(onChange) },
         ui.scanning ? "Looking…" : "Find my Claude connectors"));
   }
-  return h("ul", { class: "server-list" }, view.servers.map((sv) => serverRow(view, sv)));
+  // Signed-out and turned-off connectors fold into one list: most people have dozens.
+  const off = view.servers.filter((sv) => OFF.has(sv.status) && !sv.on);
+  const shown = view.servers.filter((sv) => !off.includes(sv));
+  return h("div", {},
+    shown.length ? h("ul", { class: "server-list" }, shown.map((sv) => serverRow(view, sv))) : null,
+    off.length ? signInList(off) : null);
+}
+
+function signInList(off) {
+  const signedOut = off.filter((sv) => sv.status === "needs-auth");
+  const turnedOff = off.filter((sv) => sv.status !== "needs-auth");
+  const counts = [signedOut.length ? `${signedOut.length} not signed in` : null,
+    turnedOff.length ? `${turnedOff.length} turned off in Claude` : null].filter(Boolean).join(", ");
+  const ordered = [...signedOut.filter((sv) => sv.suggested), ...signedOut.filter((sv) => !sv.suggested)];
+  return h("details", { class: "signin-list", open: ui.signInOpen, ontoggle: (e) => { ui.signInOpen = e.currentTarget.open; } },
+    h("summary", {}, `${counts} (not counted)`),
+    signedOut.length ? h("div", { class: "signin-body" },
+      h("p", { class: "hint" }, "To read one, connect it in claude.ai, then Scan again. Suggested ones carry messages or work for you."),
+      h("a", { class: "btn", href: SIGN_IN_URL, target: "_blank", rel: "noopener noreferrer" }, "Open claude.ai connectors"),
+      h("ul", { class: "signin-chips" }, ordered.map((sv) =>
+        h("li", { class: `chip${sv.suggested ? " chip-suggested" : ""}`, title: sv.suggested ? "Suggested" : null }, sv.label)))) : null,
+    turnedOff.length ? h("p", { class: "hint signin-off" },
+      `Turned off in Claude: ${turnedOff.map((sv) => sv.label).join(", ")}. Turn them back on in Claude's settings.`) : null);
 }
 
 export function hiddenNote(view) {

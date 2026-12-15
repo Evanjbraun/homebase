@@ -252,8 +252,18 @@ async def scan(
 # ---------------------------------------------------------------- text (terminal)
 
 
-def report_lines(report: ScanReport) -> list[str]:
-    """Human-readable scan report: `homebase tools` and `homebase setup`."""
+SIGN_IN_URL = "https://claude.ai/settings/connectors"
+
+
+def off_label(status: str) -> str:
+    """A status mid-sentence: "not signed in", "turned off in Claude"."""
+    label = OFF.get(status, status)
+    return label[0].lower() + label[1:]
+
+
+def report_lines(report: ScanReport, show_all: bool = False) -> list[str]:
+    """Human-readable scan report: `homebase tools` and `homebase setup`. Signed-out and
+    turned-off connectors are only counted unless show_all: most people have dozens."""
     lines: list[str] = []
     if report.error:
         lines.append(f"! The scan couldn't run: {report.error}")
@@ -271,11 +281,14 @@ def report_lines(report: ScanReport) -> list[str]:
         lines.append(f"  ✗ mcp.json entry skipped by the CLI: {e}")
     for status, label in OFF.items():
         names = [pretty_server(s.name) for s in report.off if s.status == status]
-        if names:
+        if names and show_all:
             lines.append(f"  - {label} (not counted): {', '.join(names)}")
+        elif names:
+            lines.append(f"  - {len(names)} {off_label(status)} (not counted)")
     if any(s.status == "needs-auth" for s in report.off):
         lines.append(
-            "    To use one, sign in: claude.ai → Settings → Connectors, or `/mcp` in claude."
+            f"    To use one, sign in at {SIGN_IN_URL} and scan again."
+            + ("" if show_all else " `--all` lists them.")
         )
     if report.hidden:
         lines += [
