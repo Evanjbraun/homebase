@@ -59,9 +59,9 @@ Home and the Connectors page, and the running config stays.
    Enterprise Server or `*.ghe.com`).
 3. **MCP servers kept in your Claude settings** are imported if you pick them (see
    "Isolation hides your own MCP servers" below).
-4. **Keep it running:** offers the login service (see the README), so reading doesn't
+4. **Keep it running:** offers the login service (see the [reference](reference.md)), so reading doesn't
    stop when the terminal that started Homebase closes.
-5. **Agent brief:** writes `agents.md` (see the README).
+5. **Agent brief:** writes `agents.md` (see the [reference](reference.md)).
 
 By hand in `config.toml`, a source looks like this:
 

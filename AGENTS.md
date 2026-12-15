@@ -20,7 +20,7 @@ GitHub with `uv tool install`. Keep the clone only if your user wants to work on
   old one.
 - The frontend is plain ES modules with no build step. Render item content as text nodes,
   never `innerHTML` (a test checks this).
-- Keep these rules (README: Principles and Security model):
+- Keep these rules ([docs/reference.md](docs/reference.md): Principles and Security model):
   - The server binds to 127.0.0.1 only. Secrets live only in the OS keyring.
   - Homebase's own model only reads, sorts, and summarizes; it never does the work.
   - Only the user's own keystrokes reach a terminal (`TerminalManager.write`). A handoff

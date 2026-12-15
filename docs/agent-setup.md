@@ -151,5 +151,5 @@ Tell your user, briefly:
 - **Python too old:** install with uv as above; it brings Python 3.11 for Homebase only.
 - **`homebase tools` exits 1 with a login error:** your user logs in to `claude` (`/login`).
 - **Port in use:** `homebase --port 8770` (and the same `--port` for `service install`).
-- **Start over:** `homebase service uninstall`, `uv tool uninstall homebase`, then delete
-  the data folder. Homebase keeps nothing anywhere else.
+- **Start over:** unlink the agent brief in Settings if it's linked, then
+  `homebase service uninstall`, `uv tool uninstall homebase`, and delete the data folder.
