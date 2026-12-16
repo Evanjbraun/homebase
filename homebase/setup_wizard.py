@@ -10,7 +10,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
-from . import accounts, agent_brief, mcp_config, service, setup
+from . import accounts, agent_brief, mcp_config, profile, service, setup
 from .brain.providers.claude_cli import MCP_WAIT_S
 from .collector import classify_tool, effective_config, known_tools, pretty_server, tool_server
 from .scan import ScanReport, report_lines
@@ -156,10 +156,16 @@ class Wizard:
         return chosen
 
     def save(
-        self, chosen: list[dict[str, Any]], github: dict[str, Any] | None, plans: list[Any]
+        self,
+        chosen: list[dict[str, Any]],
+        github: dict[str, Any] | None,
+        plans: list[Any],
+        me: profile.Found,
     ) -> None:
         mcp_path = self.config.data_dir / mcp_config.FILE
-        if not (chosen or github or plans):
+        profile_path = self.config.data_dir / profile.FILE
+        _, me_labels = profile.add_me(profile.read(profile_path), me)
+        if not (chosen or github or plans or me_labels):
             self.out("Nothing to save.")
             return
         self.out("7. Save:")
@@ -170,15 +176,20 @@ class Wizard:
             self.out(f"   + GitHub connector: host {github['host']}, {state}")
         for p in plans:
             self.out(f"   + import MCP server {p.name} into {mcp_path.name}")
+        if me_labels:
+            self.out(f"   + {', '.join(me_labels)} in profile.md (who you are)")
         if not self.yes("   Save it?", True):
             self.out("   Nothing saved.")
             return
         for line in mcp_config.apply_import(mcp_path, plans) if plans else []:
             self.out(f"   {line}")
         setup.apply(self.conn, self.settings, self.config.raw, sources=chosen, github=github)
+        profile.save_me(profile_path, me)
         self.settings.set("setup.done", True)
-        self.out("   Saved. A running Homebase picks this up within seconds; the first read runs")
-        self.out("   right away.")
+        self.out("   Saved. A running Homebase picks this up within seconds.")
+        if chosen:
+            self.out("   The first read runs right away. It also adds your name and your id in")
+            self.out("   each connector to profile.md, so Homebase knows what's meant for you.")
 
     def brief(self) -> None:
         try:
@@ -238,7 +249,7 @@ def run_wizard(
             out("   " + line)
     out("")
 
-    w.save(w.connectors(report), github, plans)
+    w.save(w.connectors(report), github, plans, profile.github_me(gh_found))
     w.brief()
 
     if install_service is not None and not service_installed():

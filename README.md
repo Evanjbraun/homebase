@@ -102,7 +102,8 @@ The Setup page (or `homebase setup` in a terminal) walks you through it:
    start.
 
 Then fill in `profile.md` in Homebase's data folder: your role, manager, VIPs, and current
-projects. Homebase uses it to judge what's important.
+projects. Homebase uses it to judge what's important. It adds your name and your id in each
+connector itself, the first time it reads one.
 
 ## Everyday commands
 

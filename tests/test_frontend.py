@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize("script", ["sequence.test.mjs", "terminal-input.test.mjs"])
+@pytest.mark.parametrize("script", ["sequence.test.mjs", "terminal-input.test.mjs", "fyi.test.mjs"])
 def test_client_rules(script: str) -> None:
     r = subprocess.run(
         ["node", str(ROOT / "tests" / "js" / script)],

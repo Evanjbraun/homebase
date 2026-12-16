@@ -1,7 +1,7 @@
 // Provider importance and Homebase triage share one inbox. No model is needed to render it.
 import { api } from "../api.js";
 import { h, timeAgo } from "../dom.js";
-import { activeItems, toast } from "../store.js";
+import { fyiNote, homeItems, toast } from "../store.js";
 import { cardShell, emptyState, itemRow } from "./card.js";
 import { syncLabel, withCollector } from "./sources.js";
 
@@ -21,7 +21,7 @@ export function selectEmails(items, view = "important", provider = "all") {
 export function render(state) {
   const view = state.settings["email.view"] || "important";
   const provider = state.settings["email.provider"] || "all";
-  const all = activeItems(["email"]);
+  const { items: all, fyis } = homeItems(["email"]);
   const items = selectEmails(all, view, provider);
   const connectorIds = withCollector(state.connectors,
     ["gmail", "msgraph", "demo", ...state.connectors.filter((c) => c.id.startsWith("mcp:")).map((c) => c.id)], ["email"]);
@@ -43,5 +43,5 @@ export function render(state) {
     h("a", { class: "email-connect", href: "#/connectors" }, "Manage email accounts"));
   return cardShell({ id, title: "Email", count: items.length,
     updated: syncLabel(state.connectors, connectorIds), body,
-    note: "Recent inbox email. Important combines provider signals and Homebase triage." });
+    note: ["Recent inbox email. Important combines provider signals and Homebase triage.", fyiNote(fyis)].filter(Boolean).join(" ") });
 }

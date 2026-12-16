@@ -209,33 +209,3 @@ SOURCE_TO_CONNECTOR = {"outlook": "msgraph", "teams": "msgraph"}
 def ai_allowed_for_source(settings: RuntimeSettings, source: str) -> bool:
     cid = SOURCE_TO_CONNECTOR.get(source, source)
     return bool(settings.get(f"connectors.{cid}.ai_allowed"))
-
-
-PROFILE_TEMPLATE = """# About me
-
-<!-- Homebase includes this file in triage and digest prompts. Edit freely. -->
-
-- Role:
-- Team:
-- Manager:
-- VIPs (always important):
-- Current projects:
-- Working hours:
-"""
-
-DEMO_PROFILE = """# About me
-- Role: Senior engineer, platform team
-- Manager: Dana Ortiz
-- VIPs: Dana Ortiz, Priya Shah
-- Current projects: Q1 roadmap, auth client migration, public API rate limiting
-- Working hours: 08:00-18:00 America/New_York
-"""
-
-
-def load_profile(config: Config) -> str:
-    if config.demo:
-        return DEMO_PROFILE
-    path = config.data_dir / "profile.md"
-    if not path.exists():
-        path.write_text(PROFILE_TEMPLATE, encoding="utf-8")
-    return path.read_text(encoding="utf-8")

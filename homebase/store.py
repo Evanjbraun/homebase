@@ -15,7 +15,7 @@ ITEM_COLUMNS = """
   i.id, i.source, i.kind, i.external_id, i.thread_id, i.author, i.title, i.body, i.url,
   i.received_at, i.updated_at, i.raw,
   s.done_at, s.snoozed_until, s.pinned, s.read_at, s.resolved_at, s.action_dismissed_at,
-  a.priority, a.summary, a.needs_reply, a.action
+  a.priority, a.summary, a.needs_reply, a.action, a.category
 """
 
 
@@ -154,6 +154,20 @@ def record_health(
         )
 
 
+THIN_READ = 1  # a message source's first read finding this many or fewer is suspicious
+
+
+def thin_read(window: str | None, first_found: int | None, last_found: int | None) -> bool:
+    """Its first and latest reads found almost nothing, so it may read too little. Only
+    message sources ("new" window) count: a quiet calendar day is normal."""
+    return (
+        window == "new"
+        and first_found is not None
+        and first_found <= THIN_READ
+        and (last_found or 0) <= THIN_READ
+    )
+
+
 def list_connectors(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT id, enabled, health, health_msg, last_sync_at, config, first_found, last_found"
@@ -165,6 +179,7 @@ def list_connectors(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         cfg = json.loads(d.pop("config") or "{}")
         if cfg.get("collector"):  # a source the agent collector reads (agent:<name>)
             d["collector"] = {k: cfg.get(k) for k in ("kinds", "window", "tools", "servers")}
+            d["thin"] = thin_read(cfg.get("window"), d["first_found"], d["last_found"])
         out.append(d)
     return out
 

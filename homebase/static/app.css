@@ -278,6 +278,7 @@ thead th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: 
 tbody th { font-weight: 600; }
 td .pill { white-space: nowrap; }
 .err { color: var(--danger); font-size: 12px; font-weight: 400; max-width: 420px; word-break: break-word; }
+.run-note { font-size: 12px; font-weight: 400; max-width: 420px; word-break: break-word; }
 .est { color: var(--warn); font-weight: 600; }
 
 .form { padding: 4px 20px 20px; max-width: 860px; }
@@ -619,6 +620,10 @@ th, td { border-bottom-color: rgba(30, 41, 59, 0.7); }
 .home-banner p { margin: 0; }
 .home-banner .btn { flex: none; }
 .home-banner-line { margin: 0 0 14px; }
+.home-alert { border-left: 3px solid var(--warn); }
+.alert-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.alert-actions { display: flex; gap: 8px; flex: none; }
+.fieldset .show-all { margin-top: 8px; }
 .facts code, .hint code, p code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 1px 6px;
   border-radius: 6px; background: var(--surface-2); }
 .page-note { margin: -6px 0 18px; }

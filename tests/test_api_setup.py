@@ -274,8 +274,18 @@ def test_demo_saves_nothing(tmp_path: Path, stubs: list[FoundServer]) -> None:
         assert c.get("/api/snapshot").json()["payload"]["setup"]["needed"] is False
 
 
-def test_setup_done_dismisses(client: TestClient) -> None:
+def test_setup_done_dismisses_and_adds_the_gh_login_to_the_profile(
+    client: TestClient, tmp_path: Path
+) -> None:
     assert client.post("/api/setup/done", headers=H).json()["needed"] is False
+    assert "- GitHub (ghe.corp.com): me\n" in (tmp_path / "profile.md").read_text("utf-8")
+
+
+def test_sync_now_also_reads_claude_connectors(client: TestClient) -> None:
+    assert client.post("/api/sync", headers=H).json()["collecting"] is False  # none on yet
+    upsert_server(_conn(client), "claude_ai_Slack", status="connected", tools=[SLACK])
+    client.put("/api/collector/sources/slack", json=SOURCE, headers=H)
+    assert client.post("/api/sync", headers=H).json()["collecting"] is True
 
 
 def test_setup_offers_the_github_host_gh_knows(client: TestClient) -> None:
@@ -310,3 +320,5 @@ def test_connector_view_marks_suggested_and_thin_reads(client: TestClient) -> No
         s for s in client.get("/api/collector", headers=H).json()["sources"] if s["name"] == "slack"
     ]
     assert src["first_found"] == 0 and src["thin"] is True
+    live = {c["id"]: c for c in client.get("/api/connectors", headers=H).json()}
+    assert live["agent:slack"]["thin"] is True  # the Home banner reads it from here

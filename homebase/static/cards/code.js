@@ -2,7 +2,7 @@
 // assigned PRs, mentions, and unread notifications from GitHub.
 
 import { h } from "../dom.js";
-import { activeItems } from "../store.js";
+import { fyiNote, homeItems } from "../store.js";
 import { cardShell, emptyState, itemList } from "./card.js";
 import { enabledConnectors, syncLabel } from "./sources.js";
 
@@ -19,8 +19,8 @@ const FILTERS = [
 let filter = "all";
 
 export function render(state) {
-  const all = activeItems().filter((i) => i.source === "github")
-    .sort((a, b) => (ORDER[a.kind] ?? 9) - (ORDER[b.kind] ?? 9) || b.received_at.localeCompare(a.received_at));
+  const { items: github, fyis } = homeItems(null, (i) => i.source === "github");
+  const all = github.sort((a, b) => (ORDER[a.kind] ?? 9) - (ORDER[b.kind] ?? 9) || b.received_at.localeCompare(a.received_at));
   const kinds = FILTERS.find(([k]) => k === filter)[2];
   const items = kinds ? all.filter((i) => kinds.includes(i.kind)) : all;
 
@@ -41,6 +41,6 @@ export function render(state) {
   else body = emptyState(all.length ? "Nothing in this filter." : "No reviews, failing checks, or mentions.");
   return cardShell({
     id, title: "Code Review & CI", count: all.length, updated: syncLabel(state.connectors, SOURCES),
-    body: h("div", {}, all.length ? chips : null, body),
+    body: h("div", {}, all.length ? chips : null, body), note: fyiNote(fyis),
   });
 }

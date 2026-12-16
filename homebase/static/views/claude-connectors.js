@@ -6,7 +6,7 @@
 import { api } from "../api.js";
 import { h, setStatus, timeAgo } from "../dom.js";
 
-export const ui = { editing: null, results: new Map(), scanning: false, scanNote: null, signInOpen: false };
+export const ui = { editing: null, results: new Map(), scanning: false, scanNote: null, signInOpen: false, allServers: false };
 const SIGN_IN_URL = "https://claude.ai/settings/connectors";
 export const rerender = () => document.dispatchEvent(new CustomEvent("homebase:rerender"));
 
@@ -106,7 +106,12 @@ export function newDraft() {
 export function sourceEditor(view, editing) {
   const d = editing.draft;
   const out = h("span", { class: "form-status", role: "status" });
-  const servers = [...new Set([...view.servers.map((s) => s.name), ...d.servers])].sort();
+  // Signed-out and turned-off connectors fold under "Show all" unless this source reads them.
+  const status = new Map(view.servers.map((s) => [s.name, s.status]));
+  const every = [...new Set([...view.servers.map((s) => s.name), ...d.servers])].sort();
+  const usable = every.filter((sv) => !OFF.has(status.get(sv)) || d.servers.includes(sv));
+  const servers = ui.allServers ? every : usable;
+  const folded = every.length - usable.length;
   const bind = (key) => (e) => { d[key] = e.target.value; };
   const toggleIn = (key, value) => (e) => {
     d[key] = e.target.checked ? [...new Set([...d[key], value])] : d[key].filter((v) => v !== value);
@@ -135,7 +140,9 @@ export function sourceEditor(view, editing) {
       h("div", { class: "check-grid" }, servers.length
         ? servers.map((sv) => h("label", { class: "field check" },
           h("input", { type: "checkbox", checked: d.servers.includes(sv), onchange: toggleIn("servers", sv) }), ` ${sv}`))
-        : h("p", { class: "hint" }, "No connectors known yet: scan first."))),
+        : h("p", { class: "hint" }, "No connectors known yet: scan first.")),
+      folded ? h("button", { class: "btn show-all", type: "button", onclick: () => { ui.allServers = !ui.allServers; rerender(); } },
+        ui.allServers ? "Show fewer" : `Show all (${folded} not signed in or turned off)`) : null),
     h("fieldset", { class: "fieldset" }, h("legend", {}, "Kinds of items"),
       h("div", { class: "check-grid" }, view.kinds.map((k) => h("label", { class: "field check" },
         h("input", { type: "checkbox", checked: d.kinds.includes(k), onchange: toggleIn("kinds", k) }), ` ${k}`)))),
@@ -221,7 +228,7 @@ function signInList(off) {
     turnedOff.length ? `${turnedOff.length} turned off in Claude` : null].filter(Boolean).join(", ");
   const ordered = [...signedOut.filter((sv) => sv.suggested), ...signedOut.filter((sv) => !sv.suggested)];
   return h("details", { class: "signin-list", open: ui.signInOpen, ontoggle: (e) => { ui.signInOpen = e.currentTarget.open; } },
-    h("summary", {}, `${counts} (not counted)`),
+    h("summary", {}, `Show all: ${counts} (not counted)`),
     signedOut.length ? h("div", { class: "signin-body" },
       h("p", { class: "hint" }, "To read one, connect it in claude.ai, then Scan again. Suggested ones carry messages or work for you."),
       h("a", { class: "btn", href: SIGN_IN_URL, target: "_blank", rel: "noopener noreferrer" }, "Open claude.ai connectors"),

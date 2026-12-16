@@ -27,7 +27,7 @@ def select_items(ctx: BrainContext) -> list[dict[str, Any]]:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     rows = ctx.conn.execute(
         "SELECT i.id, i.source, i.kind, i.author, i.title, i.body, i.received_at,"
-        " a.priority, a.summary, a.needs_reply FROM items i"
+        " a.priority, a.summary, a.needs_reply, a.category FROM items i"
         " LEFT JOIN annotations a ON a.item_id = i.id"
         " LEFT JOIN item_state s ON s.item_id = i.id"
         " WHERE s.done_at IS NULL AND s.resolved_at IS NULL"
@@ -50,7 +50,7 @@ async def run_digest(ctx: BrainContext) -> DigestOutcome:
         f"PROFILE (written by the user):\n{ctx.profile}\n\n"
         f"Now: {now.isoformat(timespec='minutes')}\n\n"
         f"ITEMS ({len(items)}, most important first):\n"
-        + ctx.render_items(items, extra=("priority", "summary", "needs_reply"))
+        + ctx.render_items(items, extra=("priority", "summary", "needs_reply", "category"))
     )
     result = await run_structured(
         ctx.provider,

@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import store, tasks
+from . import profile, store, tasks
 from .analytics.service import AnalyticsService
 from .brain.cheap import check_effort, default_effort, default_model
 from .brain.context import BrainContext
@@ -283,7 +283,7 @@ class Scheduler:
         if "cron" in sched:
             local = local_now(after or now, self.settings.get("hours.timezone"))
             return min(Cron(e).next_after(local) for e in sched["cron"]).astimezone(UTC)
-        return None  # event-triggered (triage runs after sync)
+        return None  # event-triggered (triage runs after a sync or collect with new items)
 
     def _set_next(self, job_id: str, when: datetime | None) -> None:
         self.conn.execute(
@@ -419,6 +419,8 @@ class Scheduler:
                             follow_up = "triage"  # next batch; still bounded by run limits
                     elif job["kind"] == "collect":
                         status, error, items_in, items_out = await self._run_collect(ctx, only)
+                        if items_out:
+                            follow_up = "triage"  # rules, plus anything the agent left unjudged
                     else:
                         d = await run_digest(ctx)
                         items_in, items_out = d.items_in, 1 if d.digest_id else 0
@@ -579,8 +581,14 @@ class Scheduler:
             for sid, h in out.health.items()
             if h.state != "ok"
         ]
+        if out.me and not self.config.demo:
+            added = profile.save_me(self.config.data_dir / profile.FILE, out.me)
+            if added:
+                out.notes.append(f"profile.md: added {', '.join(added)}")
         note = "; ".join(failed + out.notes) or None
-        return ("error" if out.all_failed else "ok"), note, out.items_in, len(out.changed_ids)
+        # One source failing doesn't fail the run: the others were read.
+        status = "error" if out.all_failed else "partial" if failed else "ok"
+        return status, note, out.items_in, len(out.changed_ids)
 
     async def _publish_news(self) -> None:
         if self.news is not None:

@@ -140,11 +140,20 @@ class CollectedItem(BaseModel):
     action: HandoffAction = "none"
 
 
+class CollectedMe(BaseModel):
+    """Who the person is on a source, for profile.md's Me section (profile.py checks it)."""
+
+    name: str | None = None
+    id: str | None = None
+    email: str | None = None
+
+
 class CollectedSource(BaseModel):
     source: str
     status: Literal["ok", "needs_auth", "error"]
     message: str | None
     items: list[CollectedItem]
+    me: CollectedMe | None = None
 
 
 class CollectResult(BaseModel):
@@ -160,6 +169,10 @@ COLLECT_SCHEMA: dict[str, Any] = _obj(
                     "source": {"type": "string"},
                     "status": {"type": "string", "enum": ["ok", "needs_auth", "error"]},
                     "message": {"type": ["string", "null"]},
+                    "me": {
+                        **_obj({k: {"type": ["string", "null"]} for k in ("name", "id", "email")}),
+                        "type": ["object", "null"],
+                    },
                     "items": {
                         "type": "array",
                         "items": _obj(

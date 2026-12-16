@@ -30,8 +30,9 @@ from pathlib import Path
 from typing import Any
 
 from .collector import PREFIX, list_servers, pretty_server
+from .profile import load as load_profile
 from .security import redact
-from .settings import Config, RuntimeSettings, ai_allowed_for_source, github_host, load_profile
+from .settings import Config, RuntimeSettings, ai_allowed_for_source, github_host
 
 FILE = "agents.md"
 MAX_WORDS = 500
@@ -40,7 +41,7 @@ NOTES_HEADING = "## Notes from you"
 NOTES_PLACEHOLDER = (
     "- (Yours to write: what you're focused on now, what to ignore, how you like to work.)"
 )
-PROFILE_KEYS = ("Role", "Team", "Manager", "VIPs", "Current projects", "Working hours")
+PROFILE_KEYS = ("Name", "Role", "Team", "Manager", "VIPs", "Current projects", "Working hours")
 LINK_BEGIN = "<!-- homebase:brief begin (added by Homebase; unlink on its Settings page) -->"
 LINK_END = "<!-- homebase:brief end -->"
 

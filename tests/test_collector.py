@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from homebase import store
+from homebase import profile, store
 from homebase.brain.context import BrainContext
 from homebase.brain.providers import claude_cli
 from homebase.brain.providers.base import ProviderError
@@ -498,6 +498,50 @@ def test_collect_job_runs_and_respects_kill_switch(tmp_path: Path) -> None:
     s.settings.set("ai.kill_switch", True)
     run = asyncio.run(s.run_job("collect", "manual", chain=False))
     assert run["status"] == "skipped_kill_switch" and fake.calls == 1
+
+
+def test_collect_asks_who_you_are_only_where_the_profile_doesnt_say(tmp_path: Path) -> None:
+    out = answer(slack=[item("1")])
+    me = {"name": "Sam Lee", "id": "U123", "email": "sam@example.com"}
+    for entry in out["sources"]:
+        entry["me"] = me
+    fake = FakeProvider(agent_output=out)
+    env = Env(tmp_path, fake)
+    known = "# About me\n- Google Calendar: sam@example.com\n"
+    ctx = BrainContext(env.conn, env.settings, fake, "haiku", known, "collect", clock=env.clock)
+    res = asyncio.run(run_collect(ctx, env.cfg, env.cfg.sources))
+    slack_block, cal_block = fake.agent_requests[0]["prompt"].split("- source: calendar")
+    assert "find me: yes" in slack_block and "find me" not in cal_block
+    assert res.me == {"Slack": me}  # the calendar answer wasn't asked for, so it's ignored
+
+
+def test_collect_job_is_partial_saves_who_you_are_and_chains_triage(tmp_path: Path) -> None:
+    out = answer(slack=[item("1")], calendar="error")
+    out["sources"][0]["me"] = {"name": "Sam Lee", "id": "U123", "email": None}
+    config = load_config(tmp_path)  # real mode: profile.md is written
+    conn = open_db(config.db_path)
+    settings = RuntimeSettings(conn, config)
+    settings.set("hours.timezone", "UTC")
+    cfg = load_collector_config(CONFIG)
+    register_sources(conn, cfg)
+    s = Scheduler(
+        conn, config, settings, [], {"fake": FakeProvider(agent_output=out)}, _noop,
+        profile=lambda: profile.load(config), now=Clock(NOW), collector=cfg,
+    )  # fmt: skip
+    s.seed_jobs()
+    conn.execute("UPDATE jobs SET provider = 'fake' WHERE id IN ('collect', 'triage')")
+
+    async def go() -> dict[str, Any]:
+        run = await s.run_job("collect", "manual")
+        await s._running["triage"]  # chained: the collect stored new items
+        return run
+
+    run = asyncio.run(go())
+    assert run["status"] == "partial" and run["items_out"] == 1  # slack was still stored
+    assert "calendar: error" in run["error"] and "profile.md: added Name, Slack" in run["error"]
+    text = (tmp_path / profile.FILE).read_text(encoding="utf-8")
+    assert "- Name: Sam Lee\n- Slack: Sam Lee, id U123\n" in text
+    assert [r["status"] for r in s.list_runs() if r["job_id"] == "triage"] == ["ok"]
 
 
 def test_collect_job_skips_when_every_source_is_off(tmp_path: Path) -> None:

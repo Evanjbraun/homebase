@@ -158,7 +158,9 @@ test it or edit what it looks for on the Connectors page.
 
 Triage and the agents.md brief read `profile.md` in Homebase's data folder
 (`%APPDATA%\homebase` on Windows, `~/.homebase` elsewhere; `homebase doctor` prints it).
-**Ask** whether they'd like to fill it in now. If yes, ask them for each line (role, team,
+Its Me section fills itself in: the first read of each connector adds their name and their
+id there, and Setup adds their gh login. Leave that section to Homebase. **Ask** whether
+they'd like to fill in the rest now. If yes, ask them for each line (role, team,
 manager, VIPs, current projects, working hours) and write their answers in. Don't guess these
 from their files, email, or chat history.
 

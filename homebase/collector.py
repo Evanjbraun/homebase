@@ -33,7 +33,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from . import store
+from . import profile, store
 from .brain.annotate import Judgment, suggest_tasks, write_annotation
 from .brain.context import BrainContext, load_prompt
 from .brain.providers.base import AgentRun, ProviderError
@@ -202,6 +202,12 @@ def note_for(
 def pretty_server(name: str) -> str:
     """claude_ai_Google_Calendar -> Google Calendar"""
     return name.removeprefix(CONNECTOR_PREFIX).replace("_", " ").strip() or name
+
+
+def me_label(src: CollectorSource) -> str:
+    """The connector a source reads, as profile.md's Me section names it: "Slack"."""
+    server = src.servers[0] if src.servers else tool_server(src.tools[0]) if src.tools else ""
+    return pretty_server(server) if server else src.name
 
 
 def known_tools(conn: sqlite3.Connection) -> list[str] | None:
@@ -540,6 +546,7 @@ def render_sources(
     windows: dict[str, Window],
     tz: str,
     allow: dict[str, list[str]] | None = None,
+    find_me: set[str] | None = None,
 ) -> str:
     blocks = []
     for s in sources:
@@ -553,6 +560,7 @@ def render_sources(
             f"- source: {s.name}\n  window: {when}\n"
             f"  tools: {', '.join((allow or {}).get(s.name, s.tools))}\n"
             f"  kinds: {', '.join(s.kinds)}\n  look for: {s.look_for}"
+            + ("\n  find me: yes" if s.name in (find_me or set()) else "")
         )
     return "\n".join(blocks)
 
@@ -564,29 +572,21 @@ def build_prompt(
     now: datetime,
     tz: str,
     allow: dict[str, list[str]] | None = None,
+    find_me: set[str] | None = None,
 ) -> str:
     local = local_now(now, tz).strftime("%A %Y-%m-%d %H:%M %Z").strip()
     return (
         f"PROFILE (written by the user):\n{profile}\n\n"
         f"Now: {_iso(now)} ({local} local).\n\n"
-        f"SOURCES ({len(sources)}):\n{render_sources(sources, windows, tz, allow)}"
+        f"SOURCES ({len(sources)}):\n{render_sources(sources, windows, tz, allow, find_me)}"
     )
 
 
 # ---------------------------------------------------------------- run
 
-THIN_READ = 1  # a message source's first read finding this many or fewer is suspicious
-
 
 def thin_first_read(src: CollectorSource, first_found: int | None, last_found: int | None) -> bool:
-    """Its first and latest reads found almost nothing, so it may read too little. Only
-    message sources count: a quiet calendar day is normal."""
-    return (
-        src.window == "new"
-        and first_found is not None
-        and first_found <= THIN_READ
-        and (last_found or 0) <= THIN_READ
-    )
+    return store.thin_read(src.window, first_found, last_found)
 
 
 @dataclass
@@ -597,6 +597,7 @@ class CollectOutcome:
     health: dict[str, ConnectorHealth] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     tools_called: int = 0
+    me: dict[str, dict[str, str | None]] = field(default_factory=dict)  # label -> name, id, email
 
     @property
     def all_failed(self) -> bool:
@@ -669,9 +670,11 @@ async def run_collect(
     windows = {s.name: window_for(s, cursors.get(s.id), now) for s in sources}
     system = load_prompt("collect").replace("MAX_ITEMS", str(cfg.max_items_per_source))
     tools = sorted({t for s in sources for t in allow[s.name]})
+    known_me = profile.filled(ctx.profile)
+    find_me = {s.name for s in sources if me_label(s).lower() not in known_me}
     try:
         run: AgentRun = await run_agent(
-            build_prompt(ctx.profile, sources, windows, now, tz, allow),
+            build_prompt(ctx.profile, sources, windows, now, tz, allow, find_me),
             system=system,
             schema=COLLECT_SCHEMA,
             model=ctx.model,
@@ -724,6 +727,8 @@ async def run_collect(
                 _fail(ctx.conn, out, src, ConnectorHealth(state, msg[:300]))
                 continue
             _store_source(ctx, src, entry.items, windows[src.name], now, now_s, cfg, out)
+            if entry.me is not None and src.name in find_me:
+                out.me.setdefault(me_label(src), entry.me.model_dump())
         for src in sources:
             if src.name not in seen:
                 _fail(

@@ -135,6 +135,20 @@ export function activeItems(kinds) {
     .filter((i) => !kinds || kinds.includes(i.kind));
 }
 
+// An FYI that needs nothing (no reply, no next step, not pinned) is summed up in the
+// Brief instead of taking a row on Home. The Inbox still lists it.
+export const quietFyi = (i) => i.category === "fyi" && !i.needs_reply && !i.action && !i.pinned;
+
+// A Home card's active items (of `kinds`, matching `where`), minus quiet FYIs.
+// Returns { items, fyis }, where fyis counts the ones left out.
+export function homeItems(kinds, where = () => true) {
+  const all = activeItems(kinds).filter(where);
+  const items = all.filter((i) => !quietFyi(i));
+  return { items, fyis: all.length - items.length };
+}
+
+export const fyiNote = (n) => n ? `${n} FYI${n === 1 ? "" : "s"} that need nothing from you ${n === 1 ? "is" : "are"} in the Brief.` : null;
+
 export function tasksByStatus(...statuses) {
   return [...state.tasks.values()].filter((t) => statuses.includes(t.status));
 }

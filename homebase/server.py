@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__, accounts, agent_brief, handoff, mcp_config, service, store, tasks
+from . import profile as profile_md
 from . import setup as setup_logic
 from .agents import console_io, focus
 from .agents.pty_session import TerminalManager, cleanup_orphans
@@ -71,7 +72,6 @@ from .settings import (
     RuntimeSettings,
     default_data_dir,
     github_host,
-    load_profile,
 )
 from .ws import Hub
 
@@ -429,7 +429,7 @@ def create_app(
         connectors,
         providers,
         hub.broadcast,
-        profile=lambda: load_profile(config),
+        profile=lambda: profile_md.load(config),
         analytics=analytics,
         news=news,
         collector=collector,
@@ -825,9 +825,16 @@ def create_app(
     @app.post("/api/sync")
     async def sync_now() -> dict[str, Any]:
         enabled = [cid for cid in scheduler.connectors if store.connector_enabled(conn, cid)]
+        # Claude connectors are read by the collect job: start it too, without waiting
+        # (an agent run takes a minute). Its items arrive over the websocket.
+        collect = scheduler.get_job("collect")
+        reading = any(store.connector_enabled(conn, s.id) for s in live.collector.sources)
+        collecting = bool(
+            collect and collect["enabled"] and reading and scheduler.launch("collect", "manual")
+        )
         runs = await asyncio.gather(*[scheduler.run_now(f"sync:{cid}") for cid in enabled])
         changed = sum((r or {}).get("items_out") or 0 for r in runs)
-        return {"changed": changed, "connectors": len(enabled)}
+        return {"changed": changed, "connectors": len(enabled), "collecting": collecting}
 
     # ---------- agents (observe only; no endpoint ever writes to a terminal) ----------
 
@@ -1477,6 +1484,9 @@ def create_app(
     @app.post("/api/setup/done")
     async def setup_done() -> dict[str, Any]:
         settings.set("setup.done", True)
+        if not config.demo:  # gh's logins go in profile.md's Me section
+            found, _ = await accounts.gh_accounts()
+            profile_md.save_me(config.data_dir / profile_md.FILE, profile_md.github_me(found))
         await hub.broadcast("setup.updated", setup_state())
         return setup_state()
 

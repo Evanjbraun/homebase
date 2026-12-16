@@ -45,7 +45,7 @@ export function render(state) {
     .sort((a, b) => (a.finished_at || "").localeCompare(b.finished_at || "")).pop();
   const verb = run?.job_id === "collect" ? "collected" : "triaged";
   const updated = state.settings["ai.kill_switch"] ? "AI off"
-    : run ? (run.status === "ok" ? `${verb} ${timeAgo(run.finished_at)}` : `${run.job_id}: ${run.status.replace(/_/g, " ")}`)
+    : run ? (["ok", "partial"].includes(run.status) ? `${verb} ${timeAgo(run.finished_at)}` : `${run.job_id}: ${run.status.replace(/_/g, " ")}`)
     : "not triaged yet";
   const waiting = agentsWaiting();
   const body = suggested.length || open.length || waiting.length

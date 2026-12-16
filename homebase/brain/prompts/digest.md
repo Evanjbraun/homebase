@@ -6,4 +6,4 @@ Return 5 to 8 bullets (fewer if there is little going on, at least 1). Each bull
 - text: one plain sentence, most important first. Lead with what to do or decide. No greetings, no filler.
 - item_ids: the id attributes of the items the bullet is based on.
 
-Group related items into one bullet. Skip low-value FYIs unless nothing else is happening.
+Group related items into one bullet. FYIs (category fyi) that need nothing from them don't show on their Home page, so this brief is where they see them: end with one bullet that rolls the FYIs up, starting "FYI:" and naming the few that matter most. Leave it out if there are none.
