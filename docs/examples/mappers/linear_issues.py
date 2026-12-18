@@ -13,7 +13,7 @@ def map(record: dict) -> dict | None:
         return None  # only open work belongs on Homebase
     team = (record.get("team") or {}).get("key", "")
     return {
-        "external_id": record["identifier"],                      # e.g. "ENG-142"
+        "external_id": record["identifier"],  # e.g. "ENG-142"
         "title": f"{record['identifier']} {record.get('title', '')}".strip(),
         "body": record.get("description") or "",
         "url": record.get("url"),
