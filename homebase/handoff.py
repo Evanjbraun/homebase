@@ -245,6 +245,7 @@ class Checkout:
     path: Path
     branch: str | None  # None: detached at the PR's latest commit
     shared: bool = False  # the branch was already checked out here, maybe with the user's edits
+    behind: bool = False  # an earlier detached checkout that couldn't be moved to the latest
 
 
 def worktree_path(clone: Path, ref: PrRef) -> Path:
@@ -269,7 +270,10 @@ def prepare_checkout(clone: Path, remote: str, ref: PrRef, action: str) -> Check
     if path.exists():  # from an earlier handoff: keep whatever is there
         if not (path / ".git").exists():
             raise HandoffError(f"{path} exists but isn't a git checkout. Move it and try again.")
-        return Checkout(path, git(path, "branch", "--show-current") or None)
+        current = git(path, "branch", "--show-current") or None
+        if current is None and branch is None:
+            return Checkout(path, None, behind=not _to_latest(path, remote, ref))
+        return Checkout(path, current)
     git(clone, "fetch", remote, f"pull/{ref.number}/head")  # works for PRs from forks too
     if branch is None:
         git(clone, "worktree", "add", "--detach", str(path), "FETCH_HEAD")
@@ -283,11 +287,27 @@ def prepare_checkout(clone: Path, remote: str, ref: PrRef, action: str) -> Check
     return Checkout(path, branch)
 
 
+def _to_latest(path: Path, remote: str, ref: PrRef) -> bool:
+    """Move an earlier review's detached checkout to the PR's latest commit, unless it holds
+    changes. True when it's at the latest."""
+    if _run_git(path, "status", "--porcelain").stdout.strip():
+        return False  # someone's edits: leave them
+    if _run_git(path, "fetch", remote, f"pull/{ref.number}/head").returncode:
+        return False  # offline or gone: work with what's there
+    return _run_git(path, "checkout", "-q", "--detach", "FETCH_HEAD").returncode == 0
+
+
 # ---------------------------------------------------------------- the brief
 
 
 def _quote(text: str) -> str:
-    return (text or "").replace("</message", "<\\/message")
+    """Someone else's text inside <message>: no spelling of the closing tag gets through."""
+    return re.sub(r"(?i)<\s*/\s*(message)", r"<\\/\1", text or "")
+
+
+def _attr(text: str) -> str:
+    """Someone else's text in a <message> attribute: it can't add attributes of its own."""
+    return _quote(text).replace('"', "&quot;")
 
 
 def _where(ref: PrRef, checkout: Checkout | None, code: bool) -> str:
@@ -295,6 +315,12 @@ def _where(ref: PrRef, checkout: Checkout | None, code: bool) -> str:
         return (
             f"Use my clone of {ref.repo}, and check the pull request out in a separate git"
             " worktree so my other work there isn't touched."
+        )
+    if checkout.branch is None and checkout.behind:
+        return (
+            f"You're in a separate checkout of the pull request at {checkout.path} (detached"
+            " HEAD), left from an earlier handoff with changes in it. It may be behind the"
+            " pull request's latest commit: check before you rely on it."
         )
     if checkout.branch is None:
         return (
@@ -402,8 +428,8 @@ def build_brief(
         "",
         "## The message",
         "",
-        f'<message source="{_quote(item.get("source") or "")}" kind="{item.get("kind")}"'
-        f' author="{_quote(item.get("author") or "")}" url="{_quote(item.get("url") or "")}">',
+        f'<message source="{_attr(item.get("source") or "")}" kind="{item.get("kind")}"'
+        f' author="{_attr(item.get("author") or "")}" url="{_attr(item.get("url") or "")}">',
         _quote(item.get("title") or ""),
         "",
         _quote((item.get("body") or "")[:BODY_CHARS]),

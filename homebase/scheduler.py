@@ -16,6 +16,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from . import profile, store, tasks
 from .analytics.service import AnalyticsService
@@ -282,7 +283,12 @@ class Scheduler:
             return (after or now - timedelta(minutes=1)) + timedelta(minutes=sched["every_minutes"])
         if "cron" in sched:
             local = local_now(after or now, self.settings.get("hours.timezone"))
-            return min(Cron(e).next_after(local) for e in sched["cron"]).astimezone(UTC)
+            nxt = min(Cron(e).next_after(local) for e in sched["cron"])
+            if not isinstance(nxt.tzinfo, ZoneInfo):
+                # No zone set: the machine's, known only by today's offset. Let the OS apply
+                # the offset of the day it runs, or a DST change moves the run by an hour.
+                nxt = nxt.replace(tzinfo=None).astimezone()
+            return nxt.astimezone(UTC)
         return None  # event-triggered (triage runs after a sync or collect with new items)
 
     def _set_next(self, job_id: str, when: datetime | None) -> None:
@@ -657,13 +663,16 @@ class Scheduler:
         )
 
     async def _publish_sync(self, changed: list[int]) -> None:
+        # Resolved upstream (merged, read, ended) is a change too: send it so open tabs drop it.
         if changed:
-            await self.broadcast("items.upserted", store.list_items(self.conn, ids=changed))
+            rows = store.list_items(self.conn, ids=changed, include_done=True)
+            await self.broadcast("items.upserted", rows)
         await self.broadcast("connectors.updated", store.list_connectors(self.conn))
 
     async def _publish_triage(self, item_ids: list[int], task_ids: list[int]) -> None:
         if item_ids:
-            await self.broadcast("items.upserted", store.list_items(self.conn, ids=item_ids))
+            rows = store.list_items(self.conn, ids=item_ids, include_done=True)
+            await self.broadcast("items.upserted", rows)
         if task_ids:
             await self.broadcast("tasks.upserted", tasks.list_tasks(self.conn, ids=task_ids))
 

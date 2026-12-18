@@ -888,10 +888,10 @@ def _safe_url(url: str | None) -> str | None:
 def register_sources(conn: sqlite3.Connection, cfg: CollectorConfig) -> None:
     """Mirror the configured sources into the connectors table (health, cursor, on/off).
 
-    Rows for sources no longer in config.toml are removed; their items stay.
+    Rows for sources no longer in config.toml are removed; their items stay. Turning
+    reading off keeps every source's row, so its on/off and cursor are there when it's back.
     """
-    keep = [s.id for s in cfg.sources] if cfg.enabled else []
-    keep += [cid for cid, _ in cfg.broken] if cfg.enabled else []
+    keep = [s.id for s in cfg.sources] + [cid for cid, _ in cfg.broken]
     marks = ",".join("?" * len(keep))
     conn.execute(
         "DELETE FROM connectors WHERE id LIKE 'agent:%'"

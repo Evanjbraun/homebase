@@ -172,6 +172,22 @@ def by_kind(items: list[Any]) -> dict[str, list[Any]]:
     return out
 
 
+def test_a_cut_off_mail_page_never_resolves_mail() -> None:
+    fake = FakeGraph()
+    serve = fake.handler
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/messages"):  # more mail than one page holds
+            more = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$skip=50"
+            serve(req)
+            return httpx.Response(200, json={"value": fake.mail, "@odata.nextLink": more})
+        return serve(req)
+
+    fake.handler = handler  # type: ignore[method-assign]
+    result = asyncio.run(connector(fake).fetch(None, None))
+    assert result.complete_kinds == {"meeting"}  # unread mail it didn't fetch stays put
+
+
 def test_fetch_mail_chats_calendar() -> None:
     fake = FakeGraph()
     result = asyncio.run(connector(fake).fetch(None, None))

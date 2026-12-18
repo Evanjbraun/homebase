@@ -491,5 +491,7 @@ class MsGraphConnector:
         )
         items += parse_events(events.get("value") or [])
         # Unread mail and the calendar window are complete sets: read mail and
-        # cancelled/past meetings leave the screen on their own.
-        return FetchResult(items=items, complete_kinds={"email", "meeting"})
+        # cancelled/past meetings leave the screen on their own. Mail only when it all fit on
+        # one page: mail that wasn't fetched must never be resolved.
+        complete = {"meeting"} | (set() if mail.get("@odata.nextLink") else {"email"})
+        return FetchResult(items=items, complete_kinds=complete)

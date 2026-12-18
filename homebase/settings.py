@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .hours import parse_window
+
 DEFAULT_CARD_ORDER = [
     "brief",
     "dms",
@@ -114,8 +116,13 @@ def _coerce(key: str, value: Any, default: Any) -> Any:
     elif isinstance(default, str):
         if not isinstance(value, str):
             raise ValueError(f"{key} must be a string")
-        if key in ("hours.working", "hours.quiet") and value and not _HOURS_RE.match(value):
-            raise ValueError(f"{key} must look like 08:00-18:00")
+        if key in ("hours.working", "hours.quiet") and value:
+            try:  # the shape alone lets "22:00-24:00" through, which breaks every AI job
+                ok = bool(_HOURS_RE.match(value)) and parse_window(value) is not None
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(f"{key} must look like 08:00-18:00")
     elif isinstance(default, list):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ValueError(f"{key} must be a list of strings")

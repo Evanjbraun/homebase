@@ -465,6 +465,7 @@ def test_demo_analytics_api(demo_client: TestClient) -> None:
         ).status_code
         == 422
     )
+    assert demo_client.get("/api/analytics", params={"end": "garbage"}).status_code == 422
 
 
 def test_csv_export_has_counts_not_content(demo_client: TestClient) -> None:

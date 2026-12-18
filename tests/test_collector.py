@@ -611,6 +611,21 @@ def test_removed_sources_leave_the_connectors_table(tmp_path: Path) -> None:
     assert store.list_connectors(conn) == []
 
 
+def test_turning_reading_off_keeps_each_sources_switch_and_cursor(tmp_path: Path) -> None:
+    conn = open_db(tmp_path / "t.db")
+    cfg = load_collector_config(CONFIG)
+    register_sources(conn, cfg)
+    first, last = cfg.sources[0].id, cfg.sources[-1].id
+    store.set_connector_enabled(conn, last, False)  # the user paused one source
+    conn.execute("UPDATE connectors SET cursor = '2026-12-18T10:00:00Z' WHERE id = ?", (first,))
+    before = store.list_connectors(conn)
+    cfg.enabled = False
+    register_sources(conn, cfg)  # reading off...
+    cfg.enabled = True
+    register_sources(conn, cfg)  # ...and back on: nothing turned on or forgotten
+    assert store.list_connectors(conn) == before
+
+
 # ---------------------------------------------------------------- server-level sources
 
 SLACK_SERVER = "claude_ai_Slack"

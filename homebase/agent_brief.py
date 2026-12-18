@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .collector import PREFIX, list_servers, pretty_server
+from .collector import PREFIX, effective_config, list_servers, pretty_server
 from .profile import load as load_profile
 from .security import redact
 from .settings import Config, RuntimeSettings, ai_allowed_for_source, github_host
@@ -110,6 +110,8 @@ def _setup(conn: sqlite3.Connection, config: Config, settings: RuntimeSettings) 
     if facts.get("gh"):
         sec.bullets.append("gh logged in as: " + ", ".join(facts["gh"][:4]))
     on = {r["id"] for r in conn.execute("SELECT id FROM connectors WHERE enabled = 1")}
+    if not effective_config(config.raw, None, settings.get("collector.enabled")).enabled:
+        on = set()  # reading is off: the sources keep their switches, but nothing is read
     read = {
         server
         for r in conn.execute("SELECT name, servers FROM collector_sources")

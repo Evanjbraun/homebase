@@ -941,8 +941,8 @@ def create_app(
     def _range(start: str | None, end: str | None) -> tuple[str, str]:
         today = local_date(datetime.now(UTC).isoformat(), analytics.tz)
         end_d = end or today
-        start_d = start or (date.fromisoformat(end_d) - timedelta(days=29)).isoformat()
         try:
+            start_d = start or (date.fromisoformat(end_d) - timedelta(days=29)).isoformat()
             if date.fromisoformat(start_d) > date.fromisoformat(end_d):
                 raise ValueError("start is after end")
         except ValueError as exc:

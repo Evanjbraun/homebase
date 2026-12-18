@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 from ..db import utcnow
+from ..hours import local_now
 from .annotate import suggest_tasks, write_annotation
 from .context import BrainContext, load_prompt
 from .rules import RULE_KINDS, apply_rules
@@ -48,7 +48,8 @@ async def run_triage(ctx: BrainContext) -> TriageOutcome:
     if not batch:
         return out  # nothing that needs judgment: no model call
 
-    today = datetime.now(UTC).date().isoformat()
+    # The user's date, not UTC: in a US evening UTC is already tomorrow, and due dates slip.
+    today = local_now(ctx.clock(), str(ctx.settings.get("hours.timezone") or "")).date().isoformat()
     prompt = (
         f"PROFILE (written by the user):\n{ctx.profile}\n\nToday is {today}.\n\n"
         f"ITEMS ({len(batch)}):\n{ctx.render_items(batch)}"

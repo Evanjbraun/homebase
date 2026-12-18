@@ -44,6 +44,9 @@ def test_settings_put_is_atomic_and_validated(demo_client: TestClient) -> None:
     r = demo_client.put("/api/settings", headers=H, json={"ai.default_provider": "gpt-9000"})
     assert r.status_code == 422
     assert demo_client.put("/api/settings", headers=H, json={"x": 1}).status_code == 422
+    for bad in ("22:00-24:00", "08:00-18:60"):  # the right shape, but not a time of day
+        r = demo_client.put("/api/settings", headers=H, json={"hours.quiet": bad})
+        assert r.status_code == 422, bad
 
 
 def test_kill_switch_via_api_blocks_run_now(demo_client: TestClient) -> None:
