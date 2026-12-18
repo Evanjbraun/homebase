@@ -27,7 +27,9 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff format --check .
       - run: ruff check .
-      - run: mypy homebase
+      # As on the Windows machines Homebase is built on: its Windows-only ctypes calls
+      # (agents/focus.py, console_helper.py) have no Linux types.
+      - run: mypy homebase --platform win32
 
   test:
     strategy:
